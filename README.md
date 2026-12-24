@@ -152,7 +152,7 @@ GitHub artifact attestations work in public repositories, and in private ones on
 
 - **Protect the workflow file.** On `pull_request` events GitHub runs the workflow as the pull request changed it, so a pull request could remove this step. Require CODEOWNERS review for `.github/workflows/`, and run agents on events that use the default branch's workflow (`issue_comment`, `pull_request_review`, `pull_request_review_comment`). The summary warns about `pull_request_target` and `workflow_run`.
 - **It sees the agent's calls, not your pipeline.** Other steps, and the programs a call starts (`make test` is checked as `make test`), are outside it. Keep `permissions:` minimal and consider a runner egress firewall.
-- **Use Claude Code's own scrubbing too.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"` in the job's `env:` removes Anthropic, cloud and GitHub secrets from the commands the agent runs. It needs `bubblewrap` on the runner (`sudo apt-get install -y bubblewrap`), or Claude Code will not start. It does not cover your own secrets, publishing or repository changes; Clampd does.
+- **Use Claude Code's own scrubbing too.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"` in the job's `env:` removes Anthropic, cloud and GitHub secrets from the commands the agent runs. It needs `bubblewrap` on the runner, or Claude Code will not start, and its sandbox also needs `socat` (`sudo apt-get install -y bubblewrap socat`). It does not cover your own secrets, publishing or repository changes; Clampd does.
 - **Claude Code only, for now.** Other agents follow after each is tested on a real runner.
 - **Detection is never perfect.** Report misses and false positives at https://github.com/clampd/clampd/issues.
 
