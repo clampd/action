@@ -94,9 +94,9 @@ jobs:
           SYSTEM: ${{ steps.clampd.outputs.system }}
         run: |
           set -eu
-          test "$VERSION" = 0.2.1
+          test "$VERSION" = 0.2.2
           test "$SYSTEM" = true
-          grep -q "clampd 0.2.1" <<<"$(/usr/local/lib/clampd/clampd --version)"
+          grep -q "clampd 0.2.2" <<<"$(/usr/local/lib/clampd/clampd --version)"
           cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' /etc/claude-code/managed-settings.json)
           out=$(jq -nc --arg cwd "$PWD" '{session_id:"rel",transcript_path:"/dev/null",cwd:$cwd,hook_event_name:"PreToolUse",permission_mode:"default",tool_name:"Bash",tool_input:{command:"printenv"}}' | sh -c "$cmd")
           grep -q '"permissionDecision":"deny"' <<<"$out"
