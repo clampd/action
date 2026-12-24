@@ -75,6 +75,31 @@ jobs:
           # The job user cannot rewrite the record.
           if ls /var/lib/clampd/state >/dev/null 2>&1; then echo "state is readable by the job user"; exit 1; fi
 
+  # The released clampd, downloaded and checked the way users get it: the
+  # pinned checksum and the build attestation.
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: clampd
+        uses: ./
+        with:
+          artifact-name: clampd-evidence-release
+      - name: the released binary is in use, root-owned, and decides
+        env:
+          VERSION: ${{ steps.clampd.outputs.version }}
+          SYSTEM: ${{ steps.clampd.outputs.system }}
+        run: |
+          set -eu
+          test "$VERSION" = 0.2.0
+          test "$SYSTEM" = true
+          grep -q "clampd 0.2.0" <<<"$(/usr/local/lib/clampd/clampd --version)"
+          cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' /etc/claude-code/managed-settings.json)
+          out=$(jq -nc --arg cwd "$PWD" '{session_id:"rel",transcript_path:"/dev/null",cwd:$cwd,hook_event_name:"PreToolUse",permission_mode:"default",tool_name:"Bash",tool_input:{command:"printenv"}}' | sh -c "$cmd")
+          grep -q '"permissionDecision":"deny"' <<<"$out"
+
   verify:
     needs: e2e
     runs-on: ubuntu-24.04
