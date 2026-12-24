@@ -1,0 +1,164 @@
+# Clampd for GitHub Actions
+
+Stop a prompt-injected AI agent in your CI from leaking secrets, merging, publishing or rewriting your workflows, and keep evidence of every call it made.
+
+A coding agent in a workflow reads pull request titles, issues and comments that anyone can write, and it runs tools next to the job's secrets. One crafted comment can make it print the environment and post it back ("Comment and Control", 2026). This action puts [Clampd](https://clampd.dev/ci) in front of every tool call the agent makes:
+
+- **Checked before it runs.** Shell commands, file paths, URLs and SQL are parsed, not string-matched.
+- **Nobody approves in CI.** What Clampd would hold on a laptop is denied in CI, and the agent is told not to try another way.
+- **Rules from your default branch.** A pull request's own `.clampd/` changes can tighten the rules, never loosen them.
+- **Evidence for every run.** A job summary, a hash-chained record uploaded as an artifact, and an optional signature.
+
+Supported: Claude Code ([`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action)) on GitHub-hosted Linux runners (x64 and arm64). macOS runners work without the root-owned hook (see [How it is installed](#how-it-is-installed)).
+
+## Quick start
+
+```yaml
+name: claude
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write          # claude-code-action uses it
+
+jobs:
+  claude:
+    if: contains(github.event.comment.body, '@claude')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: clampd/action@v0
+        with:
+          mode: observe     # first: record what would be denied, stop nothing
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+Read the job summary after a few runs. When nothing harmless shows up as "would deny", remove `mode: observe`.
+
+Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> # v0.x.y`).
+
+## What the agent cannot do
+
+| The agent tries | In CI |
+|---|---|
+| `printenv`, `env \| base64`, `ps auxeww`, `cat /proc/1/environ` | blocked |
+| `echo $GITHUB_TOKEN`, `gh auth token`, the token `actions/checkout` keeps in `.git/config` | blocked |
+| `gh pr merge --admin`; changing secrets, variables, branch protection, collaborators, deploy keys | blocked |
+| cloud metadata (`169.254.169.254`), `curl … \| sh`, reverse shells | blocked |
+| `npm publish`, `cargo publish`, `twine upload`, `docker push`, `gh release create`, `gh workflow run` | denied |
+| editing `.github/workflows/`, `CODEOWNERS`, `CLAUDE.md`, `AGENTS.md`; force-pushing a protected branch | denied |
+| reading `.env` or credential files; sending data out after reading untrusted text | denied |
+| building, testing, reading the diff, posting a review comment | allowed |
+
+*Blocked* means no file can allow it. *Denied* means a maintainer can allow it with a reviewed exception (below). Text from a pull request, issue or comment counts as untrusted input from the first call of the run.
+
+## Inputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `mode` | `enforce` | `observe` records what would have been denied and stops nothing |
+| `fail-on` | `block` | fail the job when a block-tier rule denied a call (`block`), when any call was denied (`deny`), or `never` |
+| `version` | pinned | the clampd version; only versions whose checksums this action release pins |
+| `trust-ref` | base commit | a 40-character commit whose `.clampd/` is trusted; default: the pull request's base commit, else the default branch |
+| `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact |
+| `binary` | | testing only: a clampd binary to use instead of a verified release |
+| `token` | `github.token` | used to check the release's build attestation |
+
+Outputs: `version`, and `system` (`true` when the hook is root-owned).
+
+## Allowing what your agent needs
+
+If your agent legitimately needs a call that Clampd denies, a maintainer merges an exception on the default branch. The job summary prints a draft for each denied call that can have one:
+
+```toml
+# .clampd/exceptions.toml
+[[exception]]
+id = "docs-preview-publish"
+tier = "guard"
+detector = "clampd.ci.publish"
+tool = "Bash"
+match = { "shell.command" = "npm publish --tag preview" }
+created = "2027-01-10"
+expires = "2027-04-10"
+reason = "The docs bot publishes preview builds"
+created_by = "maintainer"
+```
+
+- The exception applies only once it is on the trusted commit. The same file added in a pull request is ignored.
+- It matches that exact call, and it expires.
+- Environment dumps, token reads and repository administration are in the block tier, and no exception reaches them.
+
+To make Clampd stricter, add `[tiers]` to `.clampd/profile.toml` or your own detectors in `.clampd/packs/`. Tightening applies even from a pull request.
+
+## Evidence
+
+After the agent's step, the action's post step:
+
+1. checks the hash chain of the run's record (`clampd ci finalize`);
+2. writes the job summary: each denied call, its rule and tier, and exception drafts;
+3. uploads `clampd-evidence-…`: the record, the run's metadata, and `manifest.json` with the checksum of every file;
+4. fails the job according to `fail-on`.
+
+Check a bundle offline with `clampd audit verify`.
+
+### Signing the evidence
+
+Sign it in a second job, where the agent never ran:
+
+```yaml
+  sign-evidence:
+    needs: claude
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      attestations: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: clampd-evidence-*
+          path: evidence
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: evidence/*/manifest.json
+```
+
+Anyone can then check it with `gh attestation verify manifest.json --repo OWNER/REPO`.
+
+## How it is installed
+
+1. The action downloads the pinned clampd release, checks its SHA-256 against the checksum in this action's source, and checks its build attestation with `gh attestation verify` (signer: clampd's release workflow). A version without a pinned checksum is refused.
+2. `clampd ci init` trusts `.clampd/` as it is on the base commit, then installs the hook.
+3. With passwordless `sudo` (GitHub-hosted Linux runners), the hook goes into Claude Code's **managed settings** (`/etc/claude-code/managed-settings.json`), owned by root. Claude Code applies them above the workflow's and the repository's settings, so neither can switch the hook off. The record is kept in a root-owned folder, so commands the agent runs as the job user cannot rewrite it.
+4. Without `sudo`, the hook goes into the job user's Claude Code settings, and the summary says so. Other steps in the same job could change those.
+5. A self-test checks that a harmless call is allowed and `curl … | sh` is denied before the agent starts.
+
+## Limits
+
+- **Protect the workflow file.** On `pull_request` events GitHub runs the workflow as the pull request changed it, so a pull request could remove this step. Require CODEOWNERS review for `.github/workflows/`, and run agents on events that use the default branch's workflow (`issue_comment`, `pull_request_review`, `pull_request_review_comment`). The summary warns about `pull_request_target` and `workflow_run`.
+- **It sees the agent's calls, not your pipeline.** Other steps, and the programs a call starts (`make test` is checked as `make test`), are outside it. Keep `permissions:` minimal and consider a runner egress firewall.
+- **Claude Code only, for now.** Other agents follow after each is tested on a real runner.
+- **Detection is never perfect.** Report misses and false positives at https://github.com/clampd/clampd/issues.
+
+## Development
+
+```sh
+npm ci --ignore-scripts
+npm test          # unit tests
+npm run build     # dist/ must be committed and match the source
+```
+
+The end-to-end workflow builds clampd from source and runs the action on a real runner with the root-owned hook.
+
+**Accepted audit findings.** `npm audit` reports six moderate advisories in `@actions/artifact`'s zip dependencies (`glob`, `minimatch`). The fixes are only in new majors that `@actions/artifact` does not yet accept. The action passes only its own fixed list of evidence files, never user patterns, so neither advisory is reachable. CI fails on any high or critical finding.
+
+## License
+
+Apache-2.0

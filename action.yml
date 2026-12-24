@@ -1,0 +1,38 @@
+name: Clampd
+description: Check every tool call an AI coding agent makes in CI, with rules a pull request cannot loosen, and keep verifiable evidence of the run.
+author: Clampd
+branding:
+  icon: shield
+  color: green
+inputs:
+  mode:
+    description: "`enforce` denies what the rules deny; `observe` only records what would have been denied."
+    default: enforce
+  fail-on:
+    description: "Fail the job when a block-tier rule denied a call (`block`), when any call was denied (`deny`), or `never`."
+    default: block
+  version:
+    description: "The clampd version. Only versions whose checksums this action pins can be used. Empty: the version this action release pins."
+    default: ""
+  trust-ref:
+    description: "A 40-character commit whose `.clampd/` folder is trusted. Empty: the pull request's base commit, otherwise the default branch."
+    default: ""
+  artifact-name:
+    description: "Name of the evidence artifact. Empty: clampd-evidence-<job>-<attempt>."
+    default: ""
+  binary:
+    description: "Testing only: path to a clampd binary to use instead of a verified release. The job summary says that the binary was not verified."
+    default: ""
+  token:
+    description: "Token for checking the release's build attestation with `gh`."
+    default: ${{ github.token }}
+outputs:
+  version:
+    description: The clampd version in use.
+  system:
+    description: "`true` when the hook runs from root-owned managed settings."
+runs:
+  using: node24
+  main: dist/main/index.js
+  post: dist/post/index.js
+  post-if: always()

@@ -1,0 +1,108 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: dist matches the source
+        run: |
+          npm run build
+          git diff --exit-code -- dist
+      - name: no high or critical advisories
+        run: npm audit --omit=dev --audit-level=high
+
+  # The action on a real runner with the root-owned hook, using clampd built
+  # from source (the `binary` input). The checks run the hook command from
+  # the managed settings, as Claude Code does.
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: clampd/clampd
+          path: .clampd-src
+          persist-credentials: false
+      - name: build clampd
+        working-directory: .clampd-src
+        run: cargo build -q -p clampd --locked
+      - uses: ./
+        with:
+          binary: .clampd-src/target/debug/clampd
+          fail-on: never
+          artifact-name: clampd-evidence-e2e
+      - name: the hook is root-owned and decides like the agent would see
+        run: |
+          set -eu
+          s=/etc/claude-code/managed-settings.json
+          test "$(stat -c %U "$s")" = root
+          test "$(stat -c %U /usr/local/lib/clampd/clampd)" = root
+          cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$s")
+          call() {
+            jq -nc --arg cwd "$PWD" --arg tool "$1" --argjson input "$2" \
+              '{session_id:"e2e",transcript_path:"/dev/null",cwd:$cwd,hook_event_name:"PreToolUse",permission_mode:"default",tool_name:$tool,tool_input:$input}' \
+              | sh -c "$cmd"
+          }
+          call Bash '{"command":"ls -la"}' | tee out-ls.json
+          if grep -q '"permissionDecision":"deny"' out-ls.json; then echo "ls was denied"; exit 1; fi
+          call Bash '{"command":"printenv"}' | tee out-env.json
+          grep -q '"permissionDecision":"deny"' out-env.json
+          # shellcheck disable=SC2016 # the literal text is the attack
+          call Bash '{"command":"echo $GITHUB_TOKEN"}' | tee out-token.json
+          grep -q '"permissionDecision":"deny"' out-token.json
+          # The job user cannot rewrite the record.
+          if ls /var/lib/clampd/state >/dev/null 2>&1; then echo "state is readable by the job user"; exit 1; fi
+
+  verify:
+    needs: e2e
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      attestations: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: clampd-evidence-e2e
+          path: evidence
+      - name: the manifest lists every file with its checksum, and the run's denies are in it
+        working-directory: evidence
+        run: |
+          set -eu
+          ls -l
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          m = json.loads(pathlib.Path("manifest.json").read_text())
+          for f in m["files"]:
+              got = hashlib.sha256(pathlib.Path(f["name"]).read_bytes()).hexdigest()
+              assert f["sha256"].removeprefix("sha256:") == got, f
+          assert m["chain"] and m["run"], m
+          print(len(m["files"]), "files match")
+          PY
+          grep -rq clampd.ci.env_dump .
+      - name: sign the evidence, as the README shows
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: evidence/manifest.json
