@@ -6,7 +6,9 @@ import { DefaultArtifactClient } from "@actions/artifact";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { artifactName, childEnv, command, sha256 } from "./lib.js";
+import {
+  artifactName, childEnv, command, commentBody, commentTarget, parseSummary, sha256, shouldComment,
+} from "./lib.js";
 
 async function post() {
   const bin = core.getState("bin");
@@ -20,6 +22,8 @@ async function post() {
   const c = command(bin, ["ci", "finalize"], env, system);
   const r = spawnSync(c.file, c.args, { env: c.env, stdio: "inherit" });
   const failed = r.error ? r.error.message : r.status !== 0 ? `exit ${r.status}` : null;
+
+  await comment(inputs);
 
   // Upload whatever finalize wrote, even when it failed the run.
   const dir = path.join(process.env.RUNNER_TEMP || "/tmp", "clampd-evidence");
@@ -42,6 +46,43 @@ async function post() {
     core.warning("clampd ci finalize wrote no evidence folder");
   }
   if (failed) core.setFailed(`clampd ci finalize: ${failed}; see the job summary`);
+}
+
+// Clampd's decisions on the issue or pull request (v0.1.1). A failure to
+// comment is a warning, never a failed job.
+async function comment(inputs) {
+  const mode = inputs.comment || "on-stop";
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (mode === "never" || !file || !existsSync(file)) return;
+  const parsed = parseSummary(readFileSync(file, "utf8"));
+  if (!shouldComment(mode, parsed)) return;
+  let payload = {};
+  try {
+    payload = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  } catch {
+    // no event payload: only comment-on can name a target
+  }
+  const n = commentTarget(payload, inputs.commentOn);
+  if (!n) return;
+  const repo = process.env.GITHUB_REPOSITORY;
+  const server = process.env.GITHUB_SERVER_URL || "https://github.com";
+  const api = process.env.GITHUB_API_URL || "https://api.github.com";
+  const runUrl = `${server}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  try {
+    const res = await fetch(`${api}/repos/${repo}/issues/${n}/comments`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${core.getInput("token")}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ body: commentBody(parsed, runUrl) }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    core.info(`Clampd's decisions commented on #${n}`);
+  } catch (e) {
+    core.warning(`Could not comment on #${n}: ${e.message} (the job needs issues: write or pull-requests: write)`);
+  }
 }
 
 post().catch((e) => core.setFailed(e.message));

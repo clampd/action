@@ -149761,7 +149761,13 @@ function parseInputs(get) {
   if (artifact && !/^[A-Za-z0-9._-]{1,100}$/.test(artifact)) {
     throw new Error("input artifact-name: letters, digits, '.', '_' and '-' only");
   }
+  const commentOn = (get("comment-on") || "").trim();
+  if (commentOn && !/^[1-9][0-9]{0,9}$/.test(commentOn)) {
+    throw new Error("input comment-on: an issue or pull request number");
+  }
   return {
+    comment: one("comment", ["on-stop", "always", "never"]),
+    commentOn,
     mode: one("mode", ["enforce", "observe"]),
     failOn: one("fail-on", ["block", "deny", "never"]),
     version,
@@ -149828,6 +149834,66 @@ function artifactName(given, env) {
   return `clampd-evidence-${job}-${env.GITHUB_RUN_ATTEMPT || "1"}`;
 }
 
+// ---- The issue or pull request comment (v0.1.1) ----
+
+// The rows, counts and exception drafts of `clampd ci finalize`'s summary.
+function parseSummary(md) {
+  const at = md.lastIndexOf("## Clampd");
+  const text = at >= 0 ? md.slice(at) : md;
+  const lines = text.split("\n");
+  const counts = lines.find((l) => /^\d+ allowed \(/.test(l)) || "";
+  const rows = [];
+  for (const l of lines) {
+    const m = /^\| (.*?) \| (.*?) \| (.*?) \| (.*?) \|$/.exec(l);
+    if (!m || m[2] === "Tool" || /^-+$/.test(m[2])) continue;
+    rows.push({ verdict: m[1].replace(/\*/g, ""), tool: m[2], call: m[3], rules: m[4] });
+  }
+  const d = /```toml\n([\s\S]*?)```/.exec(text);
+  return { counts, rows, drafts: d ? d[1] : "" };
+}
+
+// Text from the agent's calls, which an attacker may have written, as an
+// inline code span: no links, HTML, mentions or emphasis survive, and a
+// backtick cannot close the span early.
+function code(s, max = 120) {
+  // A table cell: clampd escapes `|` as `\|`; escape every one, once.
+  let t = String(s).replace(/[\r\n]+/g, " ").replace(/`/g, "\u02cb").replace(/\\\|/g, "|");
+  if (t.length > max) t = `${t.slice(0, max - 1)}…`;
+  return `\`${t.replace(/\|/g, "\\|") || " "}\``;
+}
+
+function commentBody(parsed, runUrl) {
+  const shown = parsed.rows.slice(0, 30);
+  const out = ["<!-- clampd-action -->", "### Clampd", "", parsed.counts ? code(parsed.counts, 200) : ""];
+  if (shown.length) {
+    out.push("", "| | Tool | Call | Rules |", "|---|---|---|---|");
+    for (const r of shown) {
+      out.push(`| ${r.verdict === "blocked" ? "**blocked**" : "denied"} | ${code(r.tool, 60)} | ${code(r.call)} | ${code(r.rules, 160)} |`);
+    }
+    if (parsed.rows.length > shown.length) out.push("", `${parsed.rows.length - shown.length} more in the job summary.`);
+  }
+  if (parsed.drafts) {
+    const toml = parsed.drafts.replace(/```/g, "\u02cb\u02cb\u02cb").replace(/@/g, "@\u2060").slice(0, 4000);
+    out.push("", "<details><summary>Exception drafts, for a maintainer to review</summary>", "", "```toml", toml.trimEnd(), "```", "", "</details>");
+  }
+  out.push("", `[The run, its job summary and its evidence](${runUrl})`);
+  return out.join("\n");
+}
+
+// Where to comment: the issue or pull request the event is about, or the
+// `comment-on` input; none for other events.
+function commentTarget(payload, input) {
+  if (input) return Number(input);
+  const n = payload?.issue?.number ?? payload?.pull_request?.number;
+  return Number.isInteger(n) ? n : null;
+}
+
+function shouldComment(mode, parsed) {
+  if (mode === "never") return false;
+  if (mode === "always") return true;
+  return parsed.rows.length > 0;
+}
+
 ;// CONCATENATED MODULE: ./src/post.js
 // Post step: `clampd ci finalize`, then upload the evidence (doc 11 §9).
 // Runs even when the job failed. Signing is a separate job (README), so the
@@ -149852,6 +149918,8 @@ async function post() {
   const r = (0,external_node_child_process_namespaceObject.spawnSync)(c.file, c.args, { env: c.env, stdio: "inherit" });
   const failed = r.error ? r.error.message : r.status !== 0 ? `exit ${r.status}` : null;
 
+  await comment(inputs);
+
   // Upload whatever finalize wrote, even when it failed the run.
   const dir = external_node_path_.join(process.env.RUNNER_TEMP || "/tmp", "clampd-evidence");
   if ((0,external_node_fs_.existsSync)(dir)) {
@@ -149873,6 +149941,43 @@ async function post() {
     warning("clampd ci finalize wrote no evidence folder");
   }
   if (failed) setFailed(`clampd ci finalize: ${failed}; see the job summary`);
+}
+
+// Clampd's decisions on the issue or pull request (v0.1.1). A failure to
+// comment is a warning, never a failed job.
+async function comment(inputs) {
+  const mode = inputs.comment || "on-stop";
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (mode === "never" || !file || !(0,external_node_fs_.existsSync)(file)) return;
+  const parsed = parseSummary((0,external_node_fs_.readFileSync)(file, "utf8"));
+  if (!shouldComment(mode, parsed)) return;
+  let payload = {};
+  try {
+    payload = JSON.parse((0,external_node_fs_.readFileSync)(process.env.GITHUB_EVENT_PATH, "utf8"));
+  } catch {
+    // no event payload: only comment-on can name a target
+  }
+  const n = commentTarget(payload, inputs.commentOn);
+  if (!n) return;
+  const repo = process.env.GITHUB_REPOSITORY;
+  const server = process.env.GITHUB_SERVER_URL || "https://github.com";
+  const api = process.env.GITHUB_API_URL || "https://api.github.com";
+  const runUrl = `${server}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  try {
+    const res = await fetch(`${api}/repos/${repo}/issues/${n}/comments`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${getInput("token")}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ body: commentBody(parsed, runUrl) }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    info(`Clampd's decisions commented on #${n}`);
+  } catch (e) {
+    warning(`Could not comment on #${n}: ${e.message} (the job needs issues: write or pull-requests: write)`);
+  }
 }
 
 post().catch((e) => setFailed(e.message));

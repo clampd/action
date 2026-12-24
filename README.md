@@ -66,11 +66,17 @@ Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> #
 | `fail-on` | `block` | fail the job when a block-tier rule denied a call (`block`), when any call was denied (`deny`), or `never` |
 | `version` | pinned | the clampd version; only versions whose checksums this action release pins |
 | `trust-ref` | base commit | a 40-character commit whose `.clampd/` is trusted; default: the pull request's base commit, else the default branch |
+| `comment` | `on-stop` | comment Clampd's decisions on the issue or pull request the run is for: when a call was stopped (`on-stop`), `always`, or `never`. Needs `issues: write` or `pull-requests: write`; without them the action only warns |
+| `comment-on` | | an issue or pull request number, for events that are not about one, such as `workflow_dispatch` |
 | `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact |
 | `binary` | | testing only: a clampd binary to use instead of a verified release |
-| `token` | `github.token` | used to check the release's build attestation |
+| `token` | `github.token` | used to check the release's build attestation, and to post the comment |
 
 Outputs: `version`, and `system` (`true` when the hook is root-owned).
+
+### The comment
+
+Every call in the comment is shown as code, and long calls are cut short. Text from the agent's calls may have been written by an attacker, so the comment can carry no links, mentions, images or HTML from them. It holds what the job summary already holds: the call summaries, which have secrets masked, and the rule names.
 
 ## Allowing what your agent needs
 

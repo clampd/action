@@ -17,6 +17,12 @@ inputs:
   trust-ref:
     description: "A 40-character commit whose `.clampd/` folder is trusted. Empty: the pull request's base commit, otherwise the default branch."
     default: ""
+  comment:
+    description: "Comment Clampd's decisions on the issue or pull request the run is for: `on-stop` (when a call was stopped), `always`, or `never`. Needs `issues: write` or `pull-requests: write`."
+    default: on-stop
+  comment-on:
+    description: "An issue or pull request number to comment on, for events that are not about one (such as workflow_dispatch)."
+    default: ""
   artifact-name:
     description: "Name of the evidence artifact. Empty: clampd-evidence-<job>-<attempt>."
     default: ""
