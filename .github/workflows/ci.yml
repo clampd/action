@@ -87,6 +87,7 @@ jobs:
         uses: ./
         with:
           artifact-name: clampd-evidence-release
+          fail-on: never     # the check below makes a block-tier call on purpose
       - name: the released binary is in use, root-owned, and decides
         env:
           VERSION: ${{ steps.clampd.outputs.version }}
