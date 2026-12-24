@@ -132,6 +132,8 @@ Sign it in a second job, where the agent never ran:
 
 Anyone can then check it with `gh attestation verify manifest.json --repo OWNER/REPO`.
 
+GitHub artifact attestations work in public repositories, and in private ones on GitHub Enterprise Cloud. Elsewhere, skip this job: the bundle's hash chain and manifest still verify with `clampd audit verify`.
+
 ## How it is installed
 
 1. The action downloads the pinned clampd release, checks its SHA-256 against the checksum in this action's source, and checks its build attestation with `gh attestation verify` (signer: clampd's release workflow). A version without a pinned checksum is refused.
