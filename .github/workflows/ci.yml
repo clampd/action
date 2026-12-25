@@ -94,12 +94,19 @@ jobs:
           SYSTEM: ${{ steps.clampd.outputs.system }}
         run: |
           set -eu
-          test "$VERSION" = 0.2.3
+          test "$VERSION" = 0.3.0
           test "$SYSTEM" = true
-          grep -q "clampd 0.2.3" <<<"$(/usr/local/lib/clampd/clampd --version)"
-          cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' /etc/claude-code/managed-settings.json)
+          grep -q "clampd 0.3.0" <<<"$(/usr/local/lib/clampd/clampd --version)"
+          settings=/etc/claude-code/managed-settings.json
+          cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$settings")
           out=$(jq -nc --arg cwd "$PWD" '{session_id:"rel",transcript_path:"/dev/null",cwd:$cwd,hook_event_name:"PreToolUse",permission_mode:"default",tool_name:"Bash",tool_input:{command:"printenv"}}' | sh -c "$cmd")
           grep -q '"permissionDecision":"deny"' <<<"$out"
+          # 0.3: the output and prompt hooks are installed, run the same
+          # root-owned command, and mask a secret in a tool's output.
+          test "$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$settings")" = "$cmd"
+          test "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' "$settings")" = "$cmd"
+          out=$(jq -nc --arg cwd "$PWD" '{session_id:"rel",transcript_path:"/dev/null",cwd:$cwd,hook_event_name:"PostToolUse",tool_name:"Bash",tool_use_id:"rel-post",tool_input:{command:"cat c"},tool_response:{stdout:"aws_key = AKIAIOSFODNN7EXAMPLE",stderr:""}}' | sh -c "$cmd")
+          test "$(jq -r '.hookSpecificOutput.updatedToolOutput.stdout' <<<"$out")" = "aws_key = «masked: aws key»"
 
   verify:
     needs: e2e
