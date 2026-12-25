@@ -94,9 +94,9 @@ jobs:
           SYSTEM: ${{ steps.clampd.outputs.system }}
         run: |
           set -eu
-          test "$VERSION" = 0.3.0
+          test "$VERSION" = 0.3.1
           test "$SYSTEM" = true
-          grep -q "clampd 0.3.0" <<<"$(/usr/local/lib/clampd/clampd --version)"
+          grep -q "clampd 0.3.1" <<<"$(/usr/local/lib/clampd/clampd --version)"
           settings=/etc/claude-code/managed-settings.json
           cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$settings")
           out=$(jq -nc --arg cwd "$PWD" '{session_id:"rel",transcript_path:"/dev/null",cwd:$cwd,hook_event_name:"PreToolUse",permission_mode:"default",tool_name:"Bash",tool_input:{command:"printenv"}}' | sh -c "$cmd")
