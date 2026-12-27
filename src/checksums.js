@@ -1,9 +1,15 @@
 // SHA-256 of each clampd release binary this action may run, copied from
 // the release's SHA256SUMS when this action is released. A version that is
 // not listed here is refused: the action never runs a binary it cannot check.
-export const DEFAULT_VERSION = "0.3.5";
+export const DEFAULT_VERSION = "0.3.6";
 
 export const CHECKSUMS = {
+  "0.3.6": {
+    "aarch64-apple-darwin": "bc9743f562d060fef0df509f2b55dfa1c109960efe455fdbbec3571b35fc965d",
+    "aarch64-unknown-linux-musl": "b64eaa42ea6e1868f021b3faa87e19b001f09a87f2ba619351c8b0923b04670a",
+    "x86_64-apple-darwin": "b8133f63b445ff280991408699424034ccdd0afa34c25d1f602ebceeadc2a0cd",
+    "x86_64-unknown-linux-musl": "e869eb13b0cb211a232adb1da7846f397903d5efc4f7cd3b7ba0573871445fa4",
+  },
   "0.3.5": {
     "aarch64-apple-darwin": "af8ef78b11031a259f1f13d864ce3315f1f4864931d073a843b7ca76129ad508",
     "aarch64-unknown-linux-musl": "355a0fae4118f2195df7abf14694a47dd3f325b551279c5eac055656bae5c33e",
