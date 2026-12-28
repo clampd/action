@@ -2,6 +2,7 @@
 import * as core from "@actions/core";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import path from "node:path";
 import { CHECKSUMS, DEFAULT_VERSION } from "./checksums.js";
 import {
@@ -161,7 +162,7 @@ async function main() {
     // another credential.
     core.warning("network: on: give the agent this action's github-token output (claude-code-action: `github_token: ${{ steps.<this step's id>.outputs.github-token }}`); a GitHub App token it fetches itself is refused");
   }
-  const env = childEnv(process.env, inputs);
+  const env = childEnv(process.env, inputs, network ? userInfo() : null);
   const c = command(bin, initArgs(inputs, system), env, system);
   const token = core.getInput("token");
   const creds = network ? credentials(token, parseSecrets(core.getInput("secrets"))) : undefined;

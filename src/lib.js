@@ -108,12 +108,18 @@ export const PASSED = [
   "GITHUB_WORKFLOW", "GITHUB_WORKSPACE",
 ];
 
-export function childEnv(env, inputs) {
+export function childEnv(env, inputs, user = null) {
   const out = {};
   for (const k of PASSED) if (env[k] !== undefined) out[k] = env[k];
   out.CLAMPD_MODE = inputs.mode;
   out.CLAMPD_FAIL_ON = inputs.failOn;
   if (inputs.trustRef) out.CLAMPD_TRUST_REF = inputs.trustRef;
+  // `ci init --network` finds the job's user from what sudo sets, which
+  // `env -i` clears: passed on by name (doc 16 §10.1).
+  if (inputs.network === "on" && user) {
+    out.SUDO_USER = user.username;
+    out.SUDO_UID = String(user.uid);
+  }
   return out;
 }
 

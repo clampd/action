@@ -146,3 +146,11 @@ test("the finalize step takes mode and fail-on from the run, the rest from its i
   assert.equal(parseFinalizeInputs((n) => (n === "comment" ? "on-stop" : ""), { mode: "x", fail_on: "y; id" }).failOn, "block");
   assert.throws(() => parseFinalizeInputs((n) => (n === "comment" ? "loud" : ""), {}), /comment/);
 });
+
+test("network mode passes the job's user on, as sudo would have", () => {
+  const on = parseInputs(inputs({ network: "on" }));
+  const env = childEnv({ HOME: "/home/runner" }, on, { username: "runner", uid: 1001 });
+  assert.equal(env.SUDO_USER, "runner");
+  assert.equal(env.SUDO_UID, "1001");
+  assert.equal(childEnv({}, parseInputs(inputs()), { username: "runner", uid: 1001 }).SUDO_USER, undefined);
+});

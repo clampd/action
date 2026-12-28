@@ -31645,6 +31645,8 @@ function getIDToken(aud) {
 const external_node_child_process_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:child_process");
 ;// CONCATENATED MODULE: external "node:fs"
 const external_node_fs_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:fs");
+;// CONCATENATED MODULE: external "node:os"
+const external_node_os_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:os");
 ;// CONCATENATED MODULE: external "node:path"
 const external_node_path_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:path");
 ;// CONCATENATED MODULE: ./src/checksums.js
@@ -31835,12 +31837,18 @@ const PASSED = [
   "GITHUB_WORKFLOW", "GITHUB_WORKSPACE",
 ];
 
-function childEnv(env, inputs) {
+function childEnv(env, inputs, user = null) {
   const out = {};
   for (const k of PASSED) if (env[k] !== undefined) out[k] = env[k];
   out.CLAMPD_MODE = inputs.mode;
   out.CLAMPD_FAIL_ON = inputs.failOn;
   if (inputs.trustRef) out.CLAMPD_TRUST_REF = inputs.trustRef;
+  // `ci init --network` finds the job's user from what sudo sets, which
+  // `env -i` clears: passed on by name (doc 16 §10.1).
+  if (inputs.network === "on" && user) {
+    out.SUDO_USER = user.username;
+    out.SUDO_UID = String(user.uid);
+  }
   return out;
 }
 
@@ -31977,6 +31985,7 @@ function shouldComment(mode, parsed) {
 
 ;// CONCATENATED MODULE: ./src/main.js
 // Main step: get a verified clampd and run `clampd ci init` (doc 11 §5, §6).
+
 
 
 
@@ -32136,7 +32145,7 @@ async function main() {
     // another credential.
     warning("network: on: give the agent this action's github-token output (claude-code-action: `github_token: ${{ steps.<this step's id>.outputs.github-token }}`); a GitHub App token it fetches itself is refused");
   }
-  const env = childEnv(process.env, inputs);
+  const env = childEnv(process.env, inputs, network ? (0,external_node_os_namespaceObject.userInfo)() : null);
   const c = command(bin, initArgs(inputs, system), env, system);
   const token = getInput("token");
   const creds = network ? credentials(token, parseSecrets(getInput("secrets"))) : undefined;
