@@ -4,6 +4,21 @@ import { createHash } from "node:crypto";
 export const REPO = "clampd/clampd";
 export const SIGNER = "clampd/clampd/.github/workflows/release.yml";
 export const SYSTEM_BIN = "/usr/local/lib/clampd/clampd";
+// Root-owned, readable by all (doc 16 §10, §11): the run, and the job CA's
+// certificate in the system store.
+export const MARKER = "/etc/clampd/ci-run.json";
+export const JOB_CA_CERT = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
+export const MAX_ALLOW_HOSTS = 200;
+
+// A host for `allow-hosts`, as clampd checks it: a DNS name of two labels or
+// more, with an optional leading `*.`; null if it is not one.
+export function allowHost(given) {
+  const h = String(given).trim().replace(/^\*\./, "").toLowerCase();
+  const labels = h.split(".");
+  const ok = h.length <= 253 && labels.length >= 2 && /[a-z]/.test(h)
+    && labels.every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
+  return ok ? h : null;
+}
 
 // Every input is checked against a fixed set; nothing reaches a shell.
 export function parseInputs(get) {
@@ -30,7 +45,24 @@ export function parseInputs(get) {
   if (commentOn && !/^[1-9][0-9]{0,9}$/.test(commentOn)) {
     throw new Error("input comment-on: an issue or pull request number");
   }
+  const network = one("network", ["off", "on"]);
+  const egress = one("egress", ["record", "allowlist"]);
+  const allowHosts = (get("allow-hosts") || "").split(/[\s,]+/).filter(Boolean).map((h) => {
+    const ok = allowHost(h);
+    if (!ok) throw new Error(`input allow-hosts: "${h}" is not a host name`);
+    return ok;
+  });
+  if (allowHosts.length > MAX_ALLOW_HOSTS) throw new Error(`input allow-hosts: at most ${MAX_ALLOW_HOSTS}`);
+  if (network === "off" && (egress !== "record" || allowHosts.length)) {
+    throw new Error("inputs egress and allow-hosts need network: on");
+  }
+  if (allowHosts.length && egress !== "allowlist") {
+    throw new Error("input allow-hosts needs egress: allowlist");
+  }
   return {
+    network,
+    egress,
+    allowHosts,
     comment: one("comment", ["on-stop", "always", "never"]),
     commentOn,
     mode: one("mode", ["enforce", "observe"]),
@@ -91,6 +123,63 @@ export function command(bin, args, env, system) {
   if (!system) return { file: bin, args, env };
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   return { file: "sudo", args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: {} };
+}
+
+// The finalize step's inputs; mode and fail-on are the run's own.
+export function parseFinalizeInputs(get, run) {
+  const p = parseInputs((n) => ({
+    mode: run.mode === "observe" ? "observe" : "enforce",
+    "fail-on": ["block", "deny", "never"].includes(run.fail_on) ? run.fail_on : "block",
+    network: "on",
+    egress: "record",
+  })[n] ?? get(n));
+  return { ...p, network: "on" };
+}
+
+// ---- Network mode (doc 16 §12) ----
+
+// `ci init`'s arguments. With network on, the real token and the job's
+// secrets go on its standard input (`credentials`), never here.
+export function initArgs(inputs, system) {
+  if (inputs.network !== "on") return ["ci", "init", ...(system ? ["--system"] : [])];
+  return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
+    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
+}
+
+// The job's secret values from the `secrets` input: `${{ toJSON(secrets) }}`
+// (an object), a JSON list, or one value per line.
+export function parseSecrets(text) {
+  const t = String(text || "").trim();
+  if (!t) return [];
+  let v;
+  try {
+    v = JSON.parse(t);
+  } catch {
+    return t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  }
+  const values = Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : [v];
+  return values.filter((s) => typeof s === "string" && s.length > 0);
+}
+
+export function credentials(token, secrets) {
+  return JSON.stringify({ token, secrets });
+}
+
+// How `actions/checkout` stores the token (S9, doc 16 §12.7): base64 of
+// `x-access-token:<token>` in an `extraheader`.
+export function basicOf(token) {
+  return Buffer.from(`x-access-token:${token}`).toString("base64");
+}
+
+// The file's text with checkout's stored token replaced by the placeholder's.
+export function swapStored(text, token, placeholder) {
+  const from = basicOf(token);
+  if (!token || !text.includes(from)) return { text, changed: false };
+  return { text: text.split(from).join(basicOf(placeholder)), changed: true };
+}
+
+export function holdsToken(text, token) {
+  return Boolean(token) && (text.includes(token) || text.includes(basicOf(token)));
 }
 
 export function artifactName(given, env) {

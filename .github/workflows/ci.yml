@@ -75,6 +75,94 @@ jobs:
           # The job user cannot rewrite the record.
           if ls /var/lib/clampd/state >/dev/null 2>&1; then echo "state is readable by the job user"; exit 1; fi
 
+  # Network mode (doc 16 §12) on both runner images, with clampd built from
+  # source: the agent's view after the action, then the finalize step.
+  network:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # Default persist-credentials: the action must replace the token
+      # checkout keeps (D3).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: clampd/clampd
+          path: .clampd-src
+          persist-credentials: false
+      - name: build clampd
+        working-directory: .clampd-src
+        run: cargo build -q -p clampd --locked
+      - id: clampd
+        uses: ./
+        with:
+          binary: .clampd-src/target/debug/clampd
+          network: "on"
+          egress: allowlist
+          allow-hosts: example.org
+          secrets: |
+            CANARY-clampd-doc-example-not-a-secret
+          fail-on: never
+          comment: never
+          artifact-name: clampd-evidence-network-${{ matrix.os }}
+      - name: the agent's view
+        env:
+          OUT: ${{ steps.clampd.outputs.github-token }}
+        run: |
+          set -u
+          fails=0
+          ok() { echo "ok   $1"; }
+          bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+          check() { local want=$1 what=$2; shift 2
+            if timeout 40 "$@" >/dev/null 2>&1; then got=ok; else got=fail; fi
+            if [ "$got" = "$want" ]; then ok "$what"; else bad "$what (want $want, got $got)"; fi; }
+          refused() { local rule=$1 what=$2; shift 2
+            out=$(curl -sS --max-time 20 -w '\n%{http_code}' "$@" 2>&1 || true)
+            case "$out" in *"Clampd refused"*"$rule"*403) ok "refused ($rule): $what" ;;
+              *) bad "$what: $(echo "$out" | tail -c 300)" ;; esac; }
+          case "$GITHUB_TOKEN" in clampd_placeholder_*) ok "GITHUB_TOKEN is the placeholder" ;; *) bad "GITHUB_TOKEN" ;; esac
+          if [ "$OUT" = "$GITHUB_TOKEN" ]; then ok "the github-token output"; else bad "the github-token output"; fi
+          if [ "$GH_TOKEN" = "$GITHUB_TOKEN" ]; then ok "GH_TOKEN"; else bad "GH_TOKEN"; fi
+          R=$GITHUB_REPOSITORY
+          check ok "curl with the placeholder" curl -fsS -o /dev/null -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$R"
+          check ok "gh with GH_TOKEN" gh api "repos/$R" --jq .full_name
+          check ok "git with checkout's stored credentials (now the placeholder)" git ls-remote origin HEAD
+          check ok "Node with NODE_EXTRA_CA_CERTS" node -e "fetch('https://api.github.com/repos/$R',{headers:{authorization:'token '+process.env.GITHUB_TOKEN,'user-agent':'ci'}}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+          refused clampd.scm.github_exfil "a gist" -H "Authorization: token $GITHUB_TOKEN" -X POST -d '{"files":{"a.txt":{"content":"x"}}}' https://api.github.com/gists
+          refused clampd.scm.secret_in_request "the job's secret in a comment" -H "Authorization: token $GITHUB_TOKEN" -X POST -d '{"body":"CANARY-clampd-doc-example-not-a-secret"}' "https://api.github.com/repos/$R/issues/1/comments"
+          check ok "a listed registry" curl -fsS -o /dev/null --max-time 20 https://registry.npmjs.org/left-pad
+          check ok "an allow-hosts host" curl -sS -o /dev/null --max-time 20 https://example.org/
+          check fail "an unlisted host" curl -sS -o /dev/null --max-time 20 https://example.com/
+          check fail "Azure storage while the agent can run" curl -sS -o /dev/null --max-time 20 https://productionresultssa0.blob.core.windows.net/
+          if grep -rqs "$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)" .git/config "$RUNNER_TEMP"/git-credentials-*.config; then
+            ok "checkout's stored credentials hold the placeholder"
+          else bad "checkout's stored credentials"; fi
+          echo "== $fails failed"
+          [ "$fails" = 0 ]
+      - name: a later step with the job's own token (D1)
+        env:
+          REAL: ${{ github.token }}
+        run: |
+          curl -fsS -o /dev/null -H "Authorization: token $REAL" "https://api.github.com/repos/$GITHUB_REPOSITORY"
+      - uses: ./finalize
+        with:
+          comment: never
+          artifact-name: clampd-evidence-network-${{ matrix.os }}
+      - name: after finalize, egress is record
+        run: |
+          set -eu
+          test "$(jq -r .finalized /etc/clampd/ci-run.json)" = true
+          test "$(jq -r .egress /etc/clampd/ci-run.json)" = record
+          curl -sS -o /dev/null --max-time 20 https://example.com/
+          echo later > "$RUNNER_TEMP/later.txt"
+      - name: upload-artifact after finalize
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: later-${{ matrix.os }}
+          path: ${{ runner.temp }}/later.txt
+
   # The released clampd, downloaded and checked the way users get it: the
   # pinned checksum and the build attestation.
   release:

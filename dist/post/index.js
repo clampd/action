@@ -149739,6 +149739,21 @@ var external_node_path_ = __nccwpck_require__(76760);
 const REPO = "clampd/clampd";
 const SIGNER = "clampd/clampd/.github/workflows/release.yml";
 const SYSTEM_BIN = "/usr/local/lib/clampd/clampd";
+// Root-owned, readable by all (doc 16 §10, §11): the run, and the job CA's
+// certificate in the system store.
+const MARKER = "/etc/clampd/ci-run.json";
+const JOB_CA_CERT = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
+const MAX_ALLOW_HOSTS = 200;
+
+// A host for `allow-hosts`, as clampd checks it: a DNS name of two labels or
+// more, with an optional leading `*.`; null if it is not one.
+function allowHost(given) {
+  const h = String(given).trim().replace(/^\*\./, "").toLowerCase();
+  const labels = h.split(".");
+  const ok = h.length <= 253 && labels.length >= 2 && /[a-z]/.test(h)
+    && labels.every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
+  return ok ? h : null;
+}
 
 // Every input is checked against a fixed set; nothing reaches a shell.
 function parseInputs(get) {
@@ -149765,7 +149780,24 @@ function parseInputs(get) {
   if (commentOn && !/^[1-9][0-9]{0,9}$/.test(commentOn)) {
     throw new Error("input comment-on: an issue or pull request number");
   }
+  const network = one("network", ["off", "on"]);
+  const egress = one("egress", ["record", "allowlist"]);
+  const allowHosts = (get("allow-hosts") || "").split(/[\s,]+/).filter(Boolean).map((h) => {
+    const ok = allowHost(h);
+    if (!ok) throw new Error(`input allow-hosts: "${h}" is not a host name`);
+    return ok;
+  });
+  if (allowHosts.length > MAX_ALLOW_HOSTS) throw new Error(`input allow-hosts: at most ${MAX_ALLOW_HOSTS}`);
+  if (network === "off" && (egress !== "record" || allowHosts.length)) {
+    throw new Error("inputs egress and allow-hosts need network: on");
+  }
+  if (allowHosts.length && egress !== "allowlist") {
+    throw new Error("input allow-hosts needs egress: allowlist");
+  }
   return {
+    network,
+    egress,
+    allowHosts,
     comment: one("comment", ["on-stop", "always", "never"]),
     commentOn,
     mode: one("mode", ["enforce", "observe"]),
@@ -149826,6 +149858,63 @@ function command(bin, args, env, system) {
   if (!system) return { file: bin, args, env };
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   return { file: "sudo", args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: {} };
+}
+
+// The finalize step's inputs; mode and fail-on are the run's own.
+function parseFinalizeInputs(get, run) {
+  const p = parseInputs((n) => ({
+    mode: run.mode === "observe" ? "observe" : "enforce",
+    "fail-on": ["block", "deny", "never"].includes(run.fail_on) ? run.fail_on : "block",
+    network: "on",
+    egress: "record",
+  })[n] ?? get(n));
+  return { ...p, network: "on" };
+}
+
+// ---- Network mode (doc 16 §12) ----
+
+// `ci init`'s arguments. With network on, the real token and the job's
+// secrets go on its standard input (`credentials`), never here.
+function initArgs(inputs, system) {
+  if (inputs.network !== "on") return ["ci", "init", ...(system ? ["--system"] : [])];
+  return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
+    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
+}
+
+// The job's secret values from the `secrets` input: `${{ toJSON(secrets) }}`
+// (an object), a JSON list, or one value per line.
+function parseSecrets(text) {
+  const t = String(text || "").trim();
+  if (!t) return [];
+  let v;
+  try {
+    v = JSON.parse(t);
+  } catch {
+    return t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  }
+  const values = Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : [v];
+  return values.filter((s) => typeof s === "string" && s.length > 0);
+}
+
+function credentials(token, secrets) {
+  return JSON.stringify({ token, secrets });
+}
+
+// How `actions/checkout` stores the token (S9, doc 16 §12.7): base64 of
+// `x-access-token:<token>` in an `extraheader`.
+function basicOf(token) {
+  return Buffer.from(`x-access-token:${token}`).toString("base64");
+}
+
+// The file's text with checkout's stored token replaced by the placeholder's.
+function swapStored(text, token, placeholder) {
+  const from = basicOf(token);
+  if (!token || !text.includes(from)) return { text, changed: false };
+  return { text: text.split(from).join(basicOf(placeholder)), changed: true };
+}
+
+function holdsToken(text, token) {
+  return Boolean(token) && (text.includes(token) || text.includes(basicOf(token)));
 }
 
 function artifactName(given, env) {
@@ -149894,10 +149983,11 @@ function shouldComment(mode, parsed) {
   return parsed.rows.length > 0;
 }
 
-;// CONCATENATED MODULE: ./src/post.js
-// Post step: `clampd ci finalize`, then upload the evidence (doc 11 §9).
-// Runs even when the job failed. Signing is a separate job (README), so the
-// evidence is signed where the agent never ran.
+;// CONCATENATED MODULE: ./src/finish.js
+// `clampd ci finalize`, then upload the evidence (doc 11 §9): the post step,
+// or `clampd/action/finalize` as a step of its own (doc 16 §12). Runs even
+// when the job failed. Signing is a separate job (README), so the evidence
+// is signed where the agent never ran.
 
 
 
@@ -149905,20 +149995,22 @@ function shouldComment(mode, parsed) {
 
 
 
-async function post() {
-  const bin = getState("bin");
-  if (!bin) {
-    info("Clampd was not set up in this job; nothing to finalize");
-    return;
+// The root-owned run marker, if this job has one.
+function marked() {
+  try {
+    return JSON.parse((0,external_node_fs_.readFileSync)(MARKER, "utf8"));
+  } catch {
+    return null;
   }
-  const system = getState("system") === "true";
-  const inputs = JSON.parse(getState("inputs"));
+}
+
+async function finish(bin, system, inputs) {
   const env = childEnv(process.env, inputs);
   const c = command(bin, ["ci", "finalize"], env, system);
   const r = (0,external_node_child_process_namespaceObject.spawnSync)(c.file, c.args, { env: c.env, stdio: "inherit" });
   const failed = r.error ? r.error.message : r.status !== 0 ? `exit ${r.status}` : null;
 
-  await comment(inputs);
+  await comment(inputs, marked());
 
   // Upload whatever finalize wrote, even when it failed the run.
   const dir = external_node_path_.join(process.env.RUNNER_TEMP || "/tmp", "clampd-evidence");
@@ -149945,7 +150037,7 @@ async function post() {
 
 // Clampd's decisions on the issue or pull request (v0.1.1). A failure to
 // comment is a warning, never a failed job.
-async function comment(inputs) {
+async function comment(inputs, run) {
   const mode = inputs.comment || "on-stop";
   const file = process.env.GITHUB_STEP_SUMMARY;
   if (mode === "never" || !file || !(0,external_node_fs_.existsSync)(file)) return;
@@ -149967,7 +150059,8 @@ async function comment(inputs) {
     const res = await fetch(`${api}/repos/${repo}/issues/${n}/comments`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${getInput("token")}`,
+        // Network mode: the placeholder, which the proxy swaps (doc 16 §12.2).
+        authorization: `Bearer ${run?.network && run.placeholder ? run.placeholder : getInput("token")}`,
         accept: "application/vnd.github+json",
         "content-type": "application/json",
       },
@@ -149978,6 +150071,25 @@ async function comment(inputs) {
   } catch (e) {
     warning(`Could not comment on #${n}: ${e.message} (the job needs issues: write or pull-requests: write)`);
   }
+}
+
+;// CONCATENATED MODULE: ./src/post.js
+// Post step: `clampd ci finalize` and the evidence upload (src/finish.js),
+// unless `clampd/action/finalize` already ran them as a step of its own.
+
+
+
+async function post() {
+  const bin = getState("bin");
+  if (!bin) {
+    info("Clampd was not set up in this job; nothing to finalize");
+    return;
+  }
+  if (getState("network") === "true" && marked()?.finalized) {
+    info("Clampd was finalized in its own step (clampd/action/finalize); nothing more to do");
+    return;
+  }
+  await finish(bin, getState("system") === "true", JSON.parse(getState("inputs")));
 }
 
 post().catch((e) => setFailed(e.message));

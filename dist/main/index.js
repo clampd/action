@@ -28705,7 +28705,7 @@ const external_os_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta
  * Sanitizes an input into a string so it can be passed into issueCommand safely
  * @param input input to sanitize into a string
  */
-function utils_toCommandValue(input) {
+function toCommandValue(input) {
     if (input === null || input === undefined) {
         return '';
     }
@@ -28812,13 +28812,13 @@ class Command {
     }
 }
 function escapeData(s) {
-    return utils_toCommandValue(s)
+    return toCommandValue(s)
         .replace(/%/g, '%25')
         .replace(/\r/g, '%0D')
         .replace(/\n/g, '%0A');
 }
 function escapeProperty(s) {
-    return utils_toCommandValue(s)
+    return toCommandValue(s)
         .replace(/%/g, '%25')
         .replace(/\r/g, '%0D')
         .replace(/\n/g, '%0A')
@@ -28846,13 +28846,13 @@ function file_command_issueFileCommand(command, message) {
     if (!external_fs_namespaceObject.existsSync(filePath)) {
         throw new Error(`Missing file at path: ${filePath}`);
     }
-    external_fs_namespaceObject.appendFileSync(filePath, `${utils_toCommandValue(message)}${external_os_namespaceObject.EOL}`, {
+    external_fs_namespaceObject.appendFileSync(filePath, `${toCommandValue(message)}${external_os_namespaceObject.EOL}`, {
         encoding: 'utf8'
     });
 }
-function file_command_prepareKeyValueMessage(key, value) {
+function prepareKeyValueMessage(key, value) {
     const delimiter = `ghadelimiter_${external_crypto_namespaceObject.randomUUID()}`;
-    const convertedValue = utils_toCommandValue(value);
+    const convertedValue = toCommandValue(value);
     // These should realistically never happen, but just in case someone finds a
     // way to exploit uuid generation let's not allow keys or values that contain
     // the delimiter.
@@ -31367,9 +31367,9 @@ function exportVariable(name, val) {
     process.env[name] = convertedVal;
     const filePath = process.env['GITHUB_ENV'] || '';
     if (filePath) {
-        return issueFileCommand('ENV', prepareKeyValueMessage(name, val));
+        return file_command_issueFileCommand('ENV', prepareKeyValueMessage(name, val));
     }
-    issueCommand('set-env', { name }, convertedVal);
+    command_issueCommand('set-env', { name }, convertedVal);
 }
 /**
  * Registers a secret which will get masked from logs
@@ -31484,10 +31484,10 @@ function getBooleanInput(name, options) {
 function setOutput(name, value) {
     const filePath = process.env['GITHUB_OUTPUT'] || '';
     if (filePath) {
-        return file_command_issueFileCommand('OUTPUT', file_command_prepareKeyValueMessage(name, value));
+        return file_command_issueFileCommand('OUTPUT', prepareKeyValueMessage(name, value));
     }
     process.stdout.write(external_os_namespaceObject.EOL);
-    command_issueCommand('set-output', { name }, utils_toCommandValue(value));
+    command_issueCommand('set-output', { name }, toCommandValue(value));
 }
 /**
  * Enables or disables the echoing of commands into stdout for the rest of the step.
@@ -31554,7 +31554,7 @@ function notice(message, properties = {}) {
  * @param message info message
  */
 function info(message) {
-    process.stdout.write(message + os.EOL);
+    process.stdout.write(message + external_os_namespaceObject.EOL);
 }
 /**
  * Begin an output group.
@@ -31606,9 +31606,9 @@ function group(name, fn) {
 function saveState(name, value) {
     const filePath = process.env['GITHUB_STATE'] || '';
     if (filePath) {
-        return file_command_issueFileCommand('STATE', file_command_prepareKeyValueMessage(name, value));
+        return file_command_issueFileCommand('STATE', prepareKeyValueMessage(name, value));
     }
-    command_issueCommand('save-state', { name }, utils_toCommandValue(value));
+    command_issueCommand('save-state', { name }, toCommandValue(value));
 }
 /**
  * Gets the value of an state set by this action's main execution.
@@ -31731,6 +31731,21 @@ var external_node_crypto_ = __nccwpck_require__(7598);
 const REPO = "clampd/clampd";
 const SIGNER = "clampd/clampd/.github/workflows/release.yml";
 const SYSTEM_BIN = "/usr/local/lib/clampd/clampd";
+// Root-owned, readable by all (doc 16 §10, §11): the run, and the job CA's
+// certificate in the system store.
+const MARKER = "/etc/clampd/ci-run.json";
+const JOB_CA_CERT = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
+const MAX_ALLOW_HOSTS = 200;
+
+// A host for `allow-hosts`, as clampd checks it: a DNS name of two labels or
+// more, with an optional leading `*.`; null if it is not one.
+function allowHost(given) {
+  const h = String(given).trim().replace(/^\*\./, "").toLowerCase();
+  const labels = h.split(".");
+  const ok = h.length <= 253 && labels.length >= 2 && /[a-z]/.test(h)
+    && labels.every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
+  return ok ? h : null;
+}
 
 // Every input is checked against a fixed set; nothing reaches a shell.
 function parseInputs(get) {
@@ -31757,7 +31772,24 @@ function parseInputs(get) {
   if (commentOn && !/^[1-9][0-9]{0,9}$/.test(commentOn)) {
     throw new Error("input comment-on: an issue or pull request number");
   }
+  const network = one("network", ["off", "on"]);
+  const egress = one("egress", ["record", "allowlist"]);
+  const allowHosts = (get("allow-hosts") || "").split(/[\s,]+/).filter(Boolean).map((h) => {
+    const ok = allowHost(h);
+    if (!ok) throw new Error(`input allow-hosts: "${h}" is not a host name`);
+    return ok;
+  });
+  if (allowHosts.length > MAX_ALLOW_HOSTS) throw new Error(`input allow-hosts: at most ${MAX_ALLOW_HOSTS}`);
+  if (network === "off" && (egress !== "record" || allowHosts.length)) {
+    throw new Error("inputs egress and allow-hosts need network: on");
+  }
+  if (allowHosts.length && egress !== "allowlist") {
+    throw new Error("input allow-hosts needs egress: allowlist");
+  }
   return {
+    network,
+    egress,
+    allowHosts,
     comment: one("comment", ["on-stop", "always", "never"]),
     commentOn,
     mode: one("mode", ["enforce", "observe"]),
@@ -31818,6 +31850,63 @@ function command(bin, args, env, system) {
   if (!system) return { file: bin, args, env };
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   return { file: "sudo", args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: {} };
+}
+
+// The finalize step's inputs; mode and fail-on are the run's own.
+function parseFinalizeInputs(get, run) {
+  const p = parseInputs((n) => ({
+    mode: run.mode === "observe" ? "observe" : "enforce",
+    "fail-on": ["block", "deny", "never"].includes(run.fail_on) ? run.fail_on : "block",
+    network: "on",
+    egress: "record",
+  })[n] ?? get(n));
+  return { ...p, network: "on" };
+}
+
+// ---- Network mode (doc 16 §12) ----
+
+// `ci init`'s arguments. With network on, the real token and the job's
+// secrets go on its standard input (`credentials`), never here.
+function initArgs(inputs, system) {
+  if (inputs.network !== "on") return ["ci", "init", ...(system ? ["--system"] : [])];
+  return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
+    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
+}
+
+// The job's secret values from the `secrets` input: `${{ toJSON(secrets) }}`
+// (an object), a JSON list, or one value per line.
+function parseSecrets(text) {
+  const t = String(text || "").trim();
+  if (!t) return [];
+  let v;
+  try {
+    v = JSON.parse(t);
+  } catch {
+    return t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  }
+  const values = Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : [v];
+  return values.filter((s) => typeof s === "string" && s.length > 0);
+}
+
+function credentials(token, secrets) {
+  return JSON.stringify({ token, secrets });
+}
+
+// How `actions/checkout` stores the token (S9, doc 16 §12.7): base64 of
+// `x-access-token:<token>` in an `extraheader`.
+function basicOf(token) {
+  return Buffer.from(`x-access-token:${token}`).toString("base64");
+}
+
+// The file's text with checkout's stored token replaced by the placeholder's.
+function swapStored(text, token, placeholder) {
+  const from = basicOf(token);
+  if (!token || !text.includes(from)) return { text, changed: false };
+  return { text: text.split(from).join(basicOf(placeholder)), changed: true };
+}
+
+function holdsToken(text, token) {
+  return Boolean(token) && (text.includes(token) || text.includes(basicOf(token)));
 }
 
 function artifactName(given, env) {
@@ -31895,10 +31984,97 @@ function shouldComment(mode, parsed) {
 
 
 
-function run(file, args, env) {
-  const r = (0,external_node_child_process_namespaceObject.spawnSync)(file, args, { env, stdio: "inherit" });
+// `input`: written to the child's standard input (network mode's
+// credentials), never an argument or a variable.
+function run(file, args, env, input) {
+  const r = (0,external_node_child_process_namespaceObject.spawnSync)(file, args, {
+    env, input, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
+  });
   if (r.error) throw r.error;
   return r.status;
+}
+
+// Files where `actions/checkout` keeps the token (S9, doc 16 §12.7): each
+// repository's `.git/config` under the workspace (v4, v5), and
+// `$RUNNER_TEMP/git-credentials-*.config` (v6, v7).
+function storedCredentials() {
+  const out = [];
+  const walk = (dir, depth) => {
+    let entries;
+    try {
+      entries = (0,external_node_fs_namespaceObject.readdirSync)(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name === "node_modules") continue;
+      const p = external_node_path_namespaceObject.join(dir, e.name);
+      if (e.name === ".git") out.push(external_node_path_namespaceObject.join(p, "config"));
+      else if (depth > 0) walk(p, depth - 1);
+    }
+  };
+  const ws = process.env.GITHUB_WORKSPACE;
+  if (ws) walk(ws, 3);
+  const temp = process.env.RUNNER_TEMP;
+  if (temp) {
+    for (const f of (0,external_node_fs_namespaceObject.readdirSync)(temp)) {
+      if (/^git-credentials-.*\.config$/.test(f)) out.push(external_node_path_namespaceObject.join(temp, f));
+    }
+  }
+  return out.filter((f) => (0,external_node_fs_namespaceObject.existsSync)(f));
+}
+
+// Where else a token could be left for the agent to read.
+function otherPlaces() {
+  const home = process.env.HOME || "";
+  const temp = process.env.RUNNER_TEMP || "";
+  const top = temp && (0,external_node_fs_namespaceObject.existsSync)(temp)
+    ? (0,external_node_fs_namespaceObject.readdirSync)(temp).map((f) => external_node_path_namespaceObject.join(temp, f)).filter((f) => {
+      try {
+        const s = (0,external_node_fs_namespaceObject.statSync)(f);
+        return s.isFile() && s.size < 1 << 20;
+      } catch {
+        return false;
+      }
+    })
+    : [];
+  return [external_node_path_namespaceObject.join(home, ".gitconfig"), external_node_path_namespaceObject.join(home, ".git-credentials"),
+    external_node_path_namespaceObject.join(home, ".config/gh/hosts.yml"), ...top].filter((f) => (0,external_node_fs_namespaceObject.existsSync)(f));
+}
+
+// After `ci init --network --github` (doc 16 §12.2): the agent and later
+// steps get the placeholder, Node trusts the job CA, and checkout's stored
+// token is replaced; fail if the real token is still where the agent can
+// read it (D3).
+function networkSetup(token) {
+  const marked = JSON.parse((0,external_node_fs_namespaceObject.readFileSync)(MARKER, "utf8"));
+  const placeholder = marked.placeholder;
+  if (!/^clampd_placeholder_[0-9a-f]{32}$/.test(placeholder || "")) {
+    throw new Error("clampd ci init recorded no placeholder");
+  }
+  setOutput("github-token", placeholder);
+  exportVariable("GITHUB_TOKEN", placeholder);
+  exportVariable("GH_TOKEN", placeholder);
+  exportVariable("NODE_EXTRA_CA_CERTS", JOB_CA_CERT);
+  const swapped = [];
+  for (const f of storedCredentials()) {
+    const { text, changed } = swapStored((0,external_node_fs_namespaceObject.readFileSync)(f, "utf8"), token, placeholder);
+    if (changed) {
+      (0,external_node_fs_namespaceObject.writeFileSync)(f, text);
+      swapped.push(f);
+    }
+  }
+  const left = [...storedCredentials(), ...otherPlaces()].filter((f) => {
+    try {
+      return holdsToken((0,external_node_fs_namespaceObject.readFileSync)(f, "utf8"), token);
+    } catch {
+      return false;
+    }
+  });
+  if (left.length) {
+    throw new Error(`the job's real token is still in ${left.join(", ")}, where the agent could read it; remove it, or check out with persist-credentials: false`);
+  }
+  return { placeholder, swapped };
 }
 
 async function download(version, tgt, token) {
@@ -31950,18 +32126,36 @@ async function main() {
   if (!system) {
     warning("No passwordless sudo: the hook goes into the job user's Claude Code settings, which other steps in this job could change");
   }
+  const network = inputs.network === "on";
+  if (network && !system) {
+    throw new Error("network: on needs Linux with passwordless sudo (GitHub-hosted runners)");
+  }
+  if (network && process.env.ACTIONS_ID_TOKEN_REQUEST_URL) {
+    // D2: claude-code-action without github_token exchanges this job's
+    // OIDC token for a Claude GitHub App token, which the proxy refuses as
+    // another credential.
+    warning("network: on: give the agent this action's github-token output (claude-code-action: `github_token: ${{ steps.<this step's id>.outputs.github-token }}`); a GitHub App token it fetches itself is refused");
+  }
   const env = childEnv(process.env, inputs);
-  const c = command(bin, ["ci", "init", ...(system ? ["--system"] : [])], env, system);
-  const status = run(c.file, c.args, system ? c.env : { ...c.env });
+  const c = command(bin, initArgs(inputs, system), env, system);
+  const token = getInput("token");
+  const creds = network ? credentials(token, parseSecrets(getInput("secrets"))) : undefined;
+  const status = run(c.file, c.args, system ? c.env : { ...c.env }, creds);
   if (status !== 0) throw new Error(`clampd ci init failed (exit ${status})`);
+  let net = null;
+  if (network) {
+    net = networkSetup(token);
+    for (const f of net.swapped) info(`The token actions/checkout kept in ${f} is now the placeholder`);
+  }
 
   saveState("bin", system ? SYSTEM_BIN : bin);
   saveState("system", String(system));
   saveState("inputs", JSON.stringify(inputs));
+  saveState("network", String(network));
   setOutput("version", inputs.binary ? "test binary" : version);
   setOutput("system", String(system));
   await summary
-    .addRaw(`Clampd ${inputs.binary ? "(test binary)" : version}: provenance ${provenance}; hook ${system ? "root-owned managed settings" : "user settings"}; mode ${inputs.mode}.\n`)
+    .addRaw(`Clampd ${inputs.binary ? "(test binary)" : version}: provenance ${provenance}; hook ${system ? "root-owned managed settings" : "user settings"}; mode ${inputs.mode}${net ? `; network on, egress ${inputs.egress}, GitHub through the proxy with a placeholder token` : ""}.\n`)
     .write();
 }
 

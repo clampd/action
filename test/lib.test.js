@@ -4,7 +4,7 @@ import {
   artifactName, childEnv, command, expectedSha, parseInputs, releaseUrl, target,
 } from "../src/lib.js";
 
-const inputs = (o = {}) => (n) => ({ mode: "enforce", "fail-on": "block", comment: "on-stop", ...o })[n] ?? "";
+const inputs = (o = {}) => (n) => ({ mode: "enforce", "fail-on": "block", comment: "on-stop", network: "off", egress: "record", ...o })[n] ?? "";
 
 test("inputs outside the fixed sets are refused", () => {
   assert.equal(parseInputs(inputs()).mode, "enforce");
@@ -89,4 +89,60 @@ test("comment targets and modes", () => {
   assert.equal(shouldComment("always", none), true);
   assert.equal(shouldComment("never", parseSummary(SUMMARY)), false);
   assert.equal(shouldComment("on-stop", parseSummary(SUMMARY)), true);
+});
+
+import { allowHost, basicOf, credentials, holdsToken, initArgs, parseSecrets, swapStored } from "../src/lib.js";
+
+test("network inputs: fixed sets, host names only, and only with network on", () => {
+  const p = parseInputs(inputs({ network: "on", egress: "allowlist", "allow-hosts": "docs.example.org\n*.Example.com, x.dev" }));
+  assert.deepEqual(p.allowHosts, ["docs.example.org", "example.com", "x.dev"]);
+  assert.equal(parseInputs(inputs()).network, "off");
+  assert.throws(() => parseInputs(inputs({ network: "yes" })), /network/);
+  assert.throws(() => parseInputs(inputs({ egress: "allowlist" })), /need network: on/);
+  assert.throws(() => parseInputs(inputs({ network: "on", "allow-hosts": "a.example" })), /needs egress: allowlist/);
+  for (const bad of ["192.0.2.1", "localhost", "a..b", "x.y/z", "-a.b", "a;b.c"]) {
+    assert.throws(() => parseInputs(inputs({ network: "on", egress: "allowlist", "allow-hosts": bad })), /not a host/, bad);
+    assert.equal(allowHost(bad), null, bad);
+  }
+});
+
+test("ci init's arguments carry no credential", () => {
+  assert.deepEqual(initArgs(parseInputs(inputs()), true), ["ci", "init", "--system"]);
+  const p = parseInputs(inputs({ network: "on", egress: "allowlist", "allow-hosts": "a.example" }));
+  assert.deepEqual(initArgs(p, true), ["ci", "init", "--system", "--network", "--github", "--egress",
+    "allowlist", "--allow-host", "a.example"]);
+});
+
+test("secrets from toJSON(secrets), a list or lines", () => {
+  assert.deepEqual(parseSecrets('{"github_token":"t1","API":"k2"}'), ["t1", "k2"]);
+  assert.deepEqual(parseSecrets('["a1", 3, ""]'), ["a1"]);
+  assert.deepEqual(parseSecrets("one\n two \n\n"), ["one", "two"]);
+  assert.deepEqual(parseSecrets(""), []);
+  assert.deepEqual(JSON.parse(credentials("T", ["s"])), { token: "T", secrets: ["s"] });
+});
+
+test("checkout's stored token becomes the placeholder's, and a leftover is found", () => {
+  const T = "ghs_EXAMPLEEXAMPLEEXAMPLE";
+  const P = "clampd_placeholder_00112233445566778899aabbccddeeff";
+  const cfg = `[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic ${basicOf(T)}\n`;
+  const { text, changed } = swapStored(cfg, T, P);
+  assert.ok(changed);
+  assert.ok(!holdsToken(text, T));
+  assert.ok(text.includes(basicOf(P)));
+  assert.equal(swapStored("[core]\n", T, P).changed, false);
+  assert.ok(holdsToken(`token=${T}`, T));
+  assert.ok(!holdsToken("anything", ""));
+});
+
+import { parseFinalizeInputs } from "../src/lib.js";
+
+test("the finalize step takes mode and fail-on from the run, the rest from its inputs", () => {
+  const p = parseFinalizeInputs((n) => ({ comment: "never", "artifact-name": "ev" })[n] ?? "",
+    { mode: "observe", fail_on: "deny" });
+  assert.equal(p.mode, "observe");
+  assert.equal(p.failOn, "deny");
+  assert.equal(p.comment, "never");
+  assert.equal(p.artifact, "ev");
+  assert.equal(parseFinalizeInputs((n) => (n === "comment" ? "on-stop" : ""), { mode: "x", fail_on: "y; id" }).failOn, "block");
+  assert.throws(() => parseFinalizeInputs((n) => (n === "comment" ? "loud" : ""), {}), /comment/);
 });

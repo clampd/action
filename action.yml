@@ -30,13 +30,27 @@ inputs:
     description: "Testing only: path to a clampd binary to use instead of a verified release. The job summary says that the binary was not verified."
     default: ""
   token:
-    description: "Token for checking the release's build attestation with `gh`."
+    description: "Token for checking the release's build attestation with `gh`. With `network: on`, the real token the proxy holds for the agent's GitHub requests."
     default: ${{ github.token }}
+  network:
+    description: "`on`: Clampd also decides every connection and name lookup of the job (Linux runners with sudo), decrypts GitHub's own hosts, and the agent gets a placeholder token (output `github-token`) instead of the real one. `off`: only the agent's tool calls."
+    default: "off"
+  egress:
+    description: "With `network: on`: `record` (every host allowed and listed) or `allowlist` (only GitHub, the model's API, Claude Code's installer, the package registries, the trusted `.clampd/` hosts and `allow-hosts`)."
+    default: record
+  allow-hosts:
+    description: "With `egress: allowlist`: more hosts, one per line (each also allows its subdomains)."
+    default: ""
+  secrets:
+    description: "With `network: on`: the job's secret values to refuse in what is sent to GitHub, as `${{ toJSON(secrets) }}` or one per line. Given to the proxy only, never written."
+    default: ""
 outputs:
   version:
     description: The clampd version in use.
   system:
     description: "`true` when the hook runs from root-owned managed settings."
+  github-token:
+    description: "With `network: on`: the placeholder to give the agent as its GitHub token (claude-code-action's `github_token`). Not a secret: it works only through this runner's proxy."
 runs:
   using: node24
   main: dist/main/index.js

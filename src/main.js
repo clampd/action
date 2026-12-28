@@ -1,18 +1,105 @@
 // Main step: get a verified clampd and run `clampd ci init` (doc 11 §5, §6).
 import * as core from "@actions/core";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CHECKSUMS, DEFAULT_VERSION } from "./checksums.js";
 import {
-  SIGNER, REPO, SYSTEM_BIN, childEnv, command, expectedSha, parseInputs,
-  releaseUrl, sha256, target,
+  JOB_CA_CERT, MARKER, SIGNER, REPO, SYSTEM_BIN, childEnv, command, credentials, expectedSha,
+  holdsToken, initArgs, parseInputs, parseSecrets, releaseUrl, sha256, swapStored, target,
 } from "./lib.js";
 
-function run(file, args, env) {
-  const r = spawnSync(file, args, { env, stdio: "inherit" });
+// `input`: written to the child's standard input (network mode's
+// credentials), never an argument or a variable.
+function run(file, args, env, input) {
+  const r = spawnSync(file, args, {
+    env, input, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
+  });
   if (r.error) throw r.error;
   return r.status;
+}
+
+// Files where `actions/checkout` keeps the token (S9, doc 16 §12.7): each
+// repository's `.git/config` under the workspace (v4, v5), and
+// `$RUNNER_TEMP/git-credentials-*.config` (v6, v7).
+function storedCredentials() {
+  const out = [];
+  const walk = (dir, depth) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name === "node_modules") continue;
+      const p = path.join(dir, e.name);
+      if (e.name === ".git") out.push(path.join(p, "config"));
+      else if (depth > 0) walk(p, depth - 1);
+    }
+  };
+  const ws = process.env.GITHUB_WORKSPACE;
+  if (ws) walk(ws, 3);
+  const temp = process.env.RUNNER_TEMP;
+  if (temp) {
+    for (const f of readdirSync(temp)) {
+      if (/^git-credentials-.*\.config$/.test(f)) out.push(path.join(temp, f));
+    }
+  }
+  return out.filter((f) => existsSync(f));
+}
+
+// Where else a token could be left for the agent to read.
+function otherPlaces() {
+  const home = process.env.HOME || "";
+  const temp = process.env.RUNNER_TEMP || "";
+  const top = temp && existsSync(temp)
+    ? readdirSync(temp).map((f) => path.join(temp, f)).filter((f) => {
+      try {
+        const s = statSync(f);
+        return s.isFile() && s.size < 1 << 20;
+      } catch {
+        return false;
+      }
+    })
+    : [];
+  return [path.join(home, ".gitconfig"), path.join(home, ".git-credentials"),
+    path.join(home, ".config/gh/hosts.yml"), ...top].filter((f) => existsSync(f));
+}
+
+// After `ci init --network --github` (doc 16 §12.2): the agent and later
+// steps get the placeholder, Node trusts the job CA, and checkout's stored
+// token is replaced; fail if the real token is still where the agent can
+// read it (D3).
+function networkSetup(token) {
+  const marked = JSON.parse(readFileSync(MARKER, "utf8"));
+  const placeholder = marked.placeholder;
+  if (!/^clampd_placeholder_[0-9a-f]{32}$/.test(placeholder || "")) {
+    throw new Error("clampd ci init recorded no placeholder");
+  }
+  core.setOutput("github-token", placeholder);
+  core.exportVariable("GITHUB_TOKEN", placeholder);
+  core.exportVariable("GH_TOKEN", placeholder);
+  core.exportVariable("NODE_EXTRA_CA_CERTS", JOB_CA_CERT);
+  const swapped = [];
+  for (const f of storedCredentials()) {
+    const { text, changed } = swapStored(readFileSync(f, "utf8"), token, placeholder);
+    if (changed) {
+      writeFileSync(f, text);
+      swapped.push(f);
+    }
+  }
+  const left = [...storedCredentials(), ...otherPlaces()].filter((f) => {
+    try {
+      return holdsToken(readFileSync(f, "utf8"), token);
+    } catch {
+      return false;
+    }
+  });
+  if (left.length) {
+    throw new Error(`the job's real token is still in ${left.join(", ")}, where the agent could read it; remove it, or check out with persist-credentials: false`);
+  }
+  return { placeholder, swapped };
 }
 
 async function download(version, tgt, token) {
@@ -64,18 +151,36 @@ async function main() {
   if (!system) {
     core.warning("No passwordless sudo: the hook goes into the job user's Claude Code settings, which other steps in this job could change");
   }
+  const network = inputs.network === "on";
+  if (network && !system) {
+    throw new Error("network: on needs Linux with passwordless sudo (GitHub-hosted runners)");
+  }
+  if (network && process.env.ACTIONS_ID_TOKEN_REQUEST_URL) {
+    // D2: claude-code-action without github_token exchanges this job's
+    // OIDC token for a Claude GitHub App token, which the proxy refuses as
+    // another credential.
+    core.warning("network: on: give the agent this action's github-token output (claude-code-action: `github_token: ${{ steps.<this step's id>.outputs.github-token }}`); a GitHub App token it fetches itself is refused");
+  }
   const env = childEnv(process.env, inputs);
-  const c = command(bin, ["ci", "init", ...(system ? ["--system"] : [])], env, system);
-  const status = run(c.file, c.args, system ? c.env : { ...c.env });
+  const c = command(bin, initArgs(inputs, system), env, system);
+  const token = core.getInput("token");
+  const creds = network ? credentials(token, parseSecrets(core.getInput("secrets"))) : undefined;
+  const status = run(c.file, c.args, system ? c.env : { ...c.env }, creds);
   if (status !== 0) throw new Error(`clampd ci init failed (exit ${status})`);
+  let net = null;
+  if (network) {
+    net = networkSetup(token);
+    for (const f of net.swapped) core.info(`The token actions/checkout kept in ${f} is now the placeholder`);
+  }
 
   core.saveState("bin", system ? SYSTEM_BIN : bin);
   core.saveState("system", String(system));
   core.saveState("inputs", JSON.stringify(inputs));
+  core.saveState("network", String(network));
   core.setOutput("version", inputs.binary ? "test binary" : version);
   core.setOutput("system", String(system));
   await core.summary
-    .addRaw(`Clampd ${inputs.binary ? "(test binary)" : version}: provenance ${provenance}; hook ${system ? "root-owned managed settings" : "user settings"}; mode ${inputs.mode}.\n`)
+    .addRaw(`Clampd ${inputs.binary ? "(test binary)" : version}: provenance ${provenance}; hook ${system ? "root-owned managed settings" : "user settings"}; mode ${inputs.mode}${net ? `; network on, egress ${inputs.egress}, GitHub through the proxy with a placeholder token` : ""}.\n`)
     .write();
 }
 

@@ -1,0 +1,16 @@
+name: Clampd finalize
+description: "With `network: on`, Clampd's finalize as a step of its own, right after the agent: it ends what the agent left behind, writes the summary, uploads the evidence, and lets later steps upload artifacts."
+author: Clampd
+inputs:
+  comment:
+    description: "Comment Clampd's decisions on the issue or pull request: `on-stop`, `always`, or `never`."
+    default: on-stop
+  comment-on:
+    description: "An issue or pull request number to comment on, for events that are not about one."
+    default: ""
+  artifact-name:
+    description: "Name of the evidence artifact. Empty: clampd-evidence-<job>-<attempt>."
+    default: ""
+runs:
+  using: node24
+  main: ../dist/finalize/index.js

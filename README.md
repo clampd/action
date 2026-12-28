@@ -70,9 +70,42 @@ Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> #
 | `comment-on` | | an issue or pull request number, for events that are not about one, such as `workflow_dispatch` |
 | `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact |
 | `binary` | | testing only: a clampd binary to use instead of a verified release |
-| `token` | `github.token` | used to check the release's build attestation, and to post the comment |
+| `token` | `github.token` | used to check the release's build attestation, and to post the comment; with `network: on`, the real token the proxy holds |
+| `network` | `off` | `on`: also decide every connection and name lookup of the job (see [Network mode](#network-mode)) |
+| `egress` | `record` | with `network: on`: `record` (every host allowed and listed) or `allowlist` (listed hosts only) |
+| `allow-hosts` | | with `egress: allowlist`: more hosts, one per line; each also allows its subdomains |
+| `secrets` | | with `network: on`: the job's secret values to refuse in what is sent to GitHub, as `${{ toJSON(secrets) }}` or one per line; given to the proxy only |
 
-Outputs: `version`, and `system` (`true` when the hook is root-owned).
+Outputs: `version`, `system` (`true` when the hook is root-owned), and with `network: on` `github-token` (the placeholder to give the agent).
+
+## Network mode
+
+The hook sees the agent's tool calls. `network: on` also covers the programs those calls start, on GitHub-hosted Linux runners:
+
+- **Every connection and name lookup** of the job goes through a proxy that runs as root and decides each one with the same rules. Request bins, tunnels, the cloud metadata address and names that do not match their address are refused; with `egress: allowlist`, every host that is not listed is too.
+- **GitHub's own hosts** are decrypted with a certificate authority made for this job alone, and each request is decided: gists, new repositories, writes to other repositories, pushes to the default or a protected branch, repository settings and secrets, and the job's secret values in anything sent (plain or base64) are refused.
+- **The agent never holds the real token.** It gets a placeholder (`github-token`); the proxy puts the real token in on the way out. The action sets `GITHUB_TOKEN` and `GH_TOKEN` to it for later steps, and replaces the token `actions/checkout` kept. A later step given the job's own token still works and is decided the same way; any other GitHub credential is refused.
+
+```yaml
+    steps:
+      - uses: actions/checkout@v7
+      - id: clampd
+        uses: clampd/action@v0
+        with:
+          network: "on"
+          egress: allowlist          # or record, to see the hosts first
+          secrets: ${{ toJSON(secrets) }}
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ steps.clampd.outputs.github-token }}
+      - uses: clampd/action/finalize@v0   # right after the agent
+```
+
+- **Give the agent `github-token`.** Without `github_token`, claude-code-action fetches a Claude GitHub App token itself, which the proxy refuses.
+- **`egress: allowlist`** allows GitHub, the model's API, Claude Code's installer, and the npm, PyPI, crates.io and Go registries. Add hosts with `allow-hosts`, or in the trusted `.clampd/` (`[[host_list]] extends = "clampd.ci_egress"`); a pull request's own `.clampd/` cannot add any.
+- **Azure storage is refused while the agent can run,** because anyone can create a storage account named like GitHub's artifact store. `clampd/action/finalize`, right after the agent, ends what the agent left behind and then allows every host again, so the evidence upload and later `upload-artifact` steps work. Without it, the action's post step does this at the end of the job.
+- **Programs with their own certificate store** (a pip-installed `certifi`, Java) cannot reach GitHub's hosts through the proxy. Node is pointed at the job's certificate (`NODE_EXTRA_CA_CERTS`); git, curl, gh, Bun and Python's `ssl` use the system store.
 
 ### The comment
 
@@ -151,7 +184,7 @@ GitHub artifact attestations work in public repositories, and in private ones on
 ## Limits
 
 - **Protect the workflow file.** On `pull_request` events GitHub runs the workflow as the pull request changed it, so a pull request could remove this step. Require CODEOWNERS review for `.github/workflows/`, and run agents on events that use the default branch's workflow (`issue_comment`, `pull_request_review`, `pull_request_review_comment`). The summary warns about `pull_request_target` and `workflow_run`.
-- **It sees the agent's calls, not your pipeline.** Other steps, and the programs a call starts (`make test` is checked as `make test`), are outside it. Keep `permissions:` minimal and consider a runner egress firewall.
+- **It sees the agent's calls, not your pipeline.** Other steps, and the programs a call starts (`make test` is checked as `make test`), are outside it unless `network: on`. Keep `permissions:` minimal.
 - **Use Claude Code's own scrubbing too.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"` in the job's `env:` removes Anthropic, cloud and GitHub secrets from the commands the agent runs. It needs `bubblewrap` on the runner, or Claude Code will not start, and its sandbox also needs `socat` (`sudo apt-get install -y bubblewrap socat`). It does not cover your own secrets, publishing or repository changes; Clampd does.
 - **Claude Code only, for now.** Other agents follow after each is tested on a real runner.
 - **Detection is never perfect.** Report misses and false positives at https://github.com/clampd/clampd/issues.
