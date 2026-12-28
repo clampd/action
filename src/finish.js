@@ -5,11 +5,11 @@
 import * as core from "@actions/core";
 import { DefaultArtifactClient } from "@actions/artifact";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  MARKER, artifactName, childEnv, command, commentBody, commentTarget, parseSummary, sha256,
-  shouldComment,
+  MARKER, SYSTEM_BIN, artifactName, childEnv, command, commentBody, commentTarget, parseSummary,
+  sha256, shouldComment, splitFinalize,
 } from "./lib.js";
 
 // The root-owned run marker, if this job has one.
@@ -23,8 +23,23 @@ export function marked() {
 
 export async function finish(bin, system, inputs) {
   const env = childEnv(process.env, inputs);
-  const c = command(bin, ["ci", "finalize"], env, system);
-  const r = spawnSync(c.file, c.args, { env: c.env, stdio: "inherit" });
+  let r;
+  if (marked()?.network) {
+    // Network mode: sudo allows only this exact line (doc 16 §10.1), and
+    // finalize takes the job's values from the marker and writes the
+    // summary and outputs to its standard output.
+    r = spawnSync("sudo", ["-n", SYSTEM_BIN, "ci", "finalize"], {
+      env: { PATH: process.env.PATH || "/usr/bin:/bin" }, encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20,
+    });
+    const { summary, outputs } = splitFinalize(r.stdout || "");
+    process.stdout.write(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+    for (const [k, v] of outputs) core.setOutput(k, v);
+  } else {
+    const c = command(bin, ["ci", "finalize"], env, system);
+    r = spawnSync(c.file, c.args, { env: c.env, stdio: "inherit" });
+  }
   const failed = r.error ? r.error.message : r.status !== 0 ? `exit ${r.status}` : null;
 
   await comment(inputs, marked());

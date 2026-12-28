@@ -154,3 +154,12 @@ test("network mode passes the job's user on, as sudo would have", () => {
   assert.equal(env.SUDO_UID, "1001");
   assert.equal(childEnv({}, parseInputs(inputs()), { username: "runner", uid: 1001 }).SUDO_USER, undefined);
 });
+
+import { splitFinalize } from "../src/lib.js";
+
+test("network mode's finalize output splits into the summary and outputs", () => {
+  const { summary, outputs } = splitFinalize("## Clampd\n\n1 allowed\n\n<!-- clampd outputs -->\nevidence-dir=/t/e\nfailed=false\n");
+  assert.equal(summary, "## Clampd\n\n1 allowed\n\n");
+  assert.deepEqual(outputs, [["evidence-dir", "/t/e"], ["failed", "false"]]);
+  assert.deepEqual(splitFinalize("plain").outputs, []);
+});

@@ -31917,6 +31917,17 @@ function holdsToken(text, token) {
   return Boolean(token) && (text.includes(token) || text.includes(basicOf(token)));
 }
 
+// `ci finalize`'s standard output in network mode: the summary, then
+// `key=value` outputs after the `<!-- clampd outputs -->` line.
+function splitFinalize(text) {
+  const mark = "<!-- clampd outputs -->";
+  const at = text.indexOf(mark);
+  const summary = at < 0 ? text : text.slice(0, at);
+  const outputs = at < 0 ? [] : text.slice(at + mark.length).split("\n")
+    .map((l) => /^([a-z][a-z-]*)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]]);
+  return { summary, outputs };
+}
+
 function artifactName(given, env) {
   if (given) return given;
   const job = (env.GITHUB_JOB || "job").replace(/[^A-Za-z0-9._-]/g, "-");

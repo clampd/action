@@ -87597,16 +87597,16 @@ function file_command_issueFileCommand(command, message) {
     if (!filePath) {
         throw new Error(`Unable to find environment variable for file command ${command}`);
     }
-    if (!fs.existsSync(filePath)) {
+    if (!external_fs_.existsSync(filePath)) {
         throw new Error(`Missing file at path: ${filePath}`);
     }
-    fs.appendFileSync(filePath, `${toCommandValue(message)}${os.EOL}`, {
+    external_fs_.appendFileSync(filePath, `${utils_toCommandValue(message)}${external_os_namespaceObject.EOL}`, {
         encoding: 'utf8'
     });
 }
 function file_command_prepareKeyValueMessage(key, value) {
-    const delimiter = `ghadelimiter_${crypto.randomUUID()}`;
-    const convertedValue = toCommandValue(value);
+    const delimiter = `ghadelimiter_${external_crypto_namespaceObject.randomUUID()}`;
+    const convertedValue = utils_toCommandValue(value);
     // These should realistically never happen, but just in case someone finds a
     // way to exploit uuid generation let's not allow keys or values that contain
     // the delimiter.
@@ -87616,7 +87616,7 @@ function file_command_prepareKeyValueMessage(key, value) {
     if (convertedValue.includes(delimiter)) {
         throw new Error(`Unexpected input: value should not contain the delimiter "${delimiter}"`);
     }
-    return `${key}<<${delimiter}${os.EOL}${convertedValue}${os.EOL}${delimiter}`;
+    return `${key}<<${delimiter}${external_os_namespaceObject.EOL}${convertedValue}${external_os_namespaceObject.EOL}${delimiter}`;
 }
 //# sourceMappingURL=file-command.js.map
 // EXTERNAL MODULE: external "path"
@@ -90240,10 +90240,10 @@ function getBooleanInput(name, options) {
 function setOutput(name, value) {
     const filePath = process.env['GITHUB_OUTPUT'] || '';
     if (filePath) {
-        return issueFileCommand('OUTPUT', prepareKeyValueMessage(name, value));
+        return file_command_issueFileCommand('OUTPUT', file_command_prepareKeyValueMessage(name, value));
     }
-    process.stdout.write(os.EOL);
-    issueCommand('set-output', { name }, toCommandValue(value));
+    process.stdout.write(external_os_namespaceObject.EOL);
+    command_issueCommand('set-output', { name }, utils_toCommandValue(value));
 }
 /**
  * Enables or disables the echoing of commands into stdout for the rest of the step.
@@ -149923,6 +149923,17 @@ function holdsToken(text, token) {
   return Boolean(token) && (text.includes(token) || text.includes(basicOf(token)));
 }
 
+// `ci finalize`'s standard output in network mode: the summary, then
+// `key=value` outputs after the `<!-- clampd outputs -->` line.
+function splitFinalize(text) {
+  const mark = "<!-- clampd outputs -->";
+  const at = text.indexOf(mark);
+  const summary = at < 0 ? text : text.slice(0, at);
+  const outputs = at < 0 ? [] : text.slice(at + mark.length).split("\n")
+    .map((l) => /^([a-z][a-z-]*)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]]);
+  return { summary, outputs };
+}
+
 function artifactName(given, env) {
   if (given) return given;
   const job = (env.GITHUB_JOB || "job").replace(/[^A-Za-z0-9._-]/g, "-");
@@ -150012,8 +150023,23 @@ function marked() {
 
 async function finish(bin, system, inputs) {
   const env = childEnv(process.env, inputs);
-  const c = command(bin, ["ci", "finalize"], env, system);
-  const r = (0,external_node_child_process_namespaceObject.spawnSync)(c.file, c.args, { env: c.env, stdio: "inherit" });
+  let r;
+  if (marked()?.network) {
+    // Network mode: sudo allows only this exact line (doc 16 §10.1), and
+    // finalize takes the job's values from the marker and writes the
+    // summary and outputs to its standard output.
+    r = (0,external_node_child_process_namespaceObject.spawnSync)("sudo", ["-n", SYSTEM_BIN, "ci", "finalize"], {
+      env: { PATH: process.env.PATH || "/usr/bin:/bin" }, encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20,
+    });
+    const { summary, outputs } = splitFinalize(r.stdout || "");
+    process.stdout.write(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) (0,external_node_fs_.appendFileSync)(process.env.GITHUB_STEP_SUMMARY, summary);
+    for (const [k, v] of outputs) setOutput(k, v);
+  } else {
+    const c = command(bin, ["ci", "finalize"], env, system);
+    r = (0,external_node_child_process_namespaceObject.spawnSync)(c.file, c.args, { env: c.env, stdio: "inherit" });
+  }
   const failed = r.error ? r.error.message : r.status !== 0 ? `exit ${r.status}` : null;
 
   await comment(inputs, marked());
