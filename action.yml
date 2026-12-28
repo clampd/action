@@ -42,7 +42,7 @@ inputs:
     description: "With `egress: allowlist`: more hosts, one per line (each also allows its subdomains)."
     default: ""
   secrets:
-    description: "With `network: on`: the job's secret values to refuse in what is sent to GitHub, as `${{ toJSON(secrets) }}` or one per line. Given to the proxy only, never written."
+    description: "With `network: on`: the job's secret values to refuse in what is sent to GitHub, as the JSON of the `secrets` context (`toJSON(secrets)` in an expression) or one per line. Given to the proxy only, never written."
     default: ""
 outputs:
   version:
