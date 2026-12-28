@@ -87,18 +87,10 @@ jobs:
       # Default persist-credentials: the action must replace the token
       # checkout keeps (D3).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: clampd/clampd
-          path: .clampd-src
-          persist-credentials: false
-      - name: build clampd
-        working-directory: .clampd-src
-        run: cargo build -q -p clampd --locked
+      # The released clampd, downloaded and checked as users get it.
       - id: clampd
         uses: ./
         with:
-          binary: .clampd-src/target/debug/clampd
           network: "on"
           egress: allowlist
           allow-hosts: example.org
@@ -182,9 +174,9 @@ jobs:
           SYSTEM: ${{ steps.clampd.outputs.system }}
         run: |
           set -eu
-          test "$VERSION" = 0.3.6
+          test "$VERSION" = 0.3.7
           test "$SYSTEM" = true
-          grep -q "clampd 0.3.6" <<<"$(/usr/local/lib/clampd/clampd --version)"
+          grep -q "clampd 0.3.7" <<<"$(/usr/local/lib/clampd/clampd --version)"
           settings=/etc/claude-code/managed-settings.json
           cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$settings")
           out=$(jq -nc --arg cwd "$PWD" '{session_id:"rel",transcript_path:"/dev/null",cwd:$cwd,hook_event_name:"PreToolUse",permission_mode:"default",tool_name:"Bash",tool_input:{command:"printenv"}}' | sh -c "$cmd")
