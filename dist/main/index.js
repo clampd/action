@@ -31653,9 +31653,15 @@ const external_node_path_namespaceObject = __WEBPACK_EXTERNAL_createRequire(impo
 // SHA-256 of each clampd release binary this action may run, copied from
 // the release's SHA256SUMS when this action is released. A version that is
 // not listed here is refused: the action never runs a binary it cannot check.
-const DEFAULT_VERSION = "0.3.20";
+const DEFAULT_VERSION = "0.3.21";
 
 const CHECKSUMS = {
+  "0.3.21": {
+    "aarch64-apple-darwin": "5074f089d9686932e45371f32fe158b4fd202bbd45606d61db52638a4930bd11",
+    "aarch64-unknown-linux-musl": "fd1d8b702bcc4c87f474d6f8af95cb6cd88bfbc21fb6803f13d4d5fa96ca86dc",
+    "x86_64-apple-darwin": "1400f8045d13f07854d28496160879fc5fc18c760e7ca627e61a10e735b0c47d",
+    "x86_64-unknown-linux-musl": "b145bf0129337199a416f0e6eb29d63af311996096bea6bcfae5c8191c0b459e",
+  },
   "0.3.20": {
     "aarch64-apple-darwin": "4fc92fd0280f1fa0b1a8ab07ee12cf1995fa9dd6a00c4296a870b822e7328ddb",
     "aarch64-unknown-linux-musl": "c3da010fa04e4e722a5cdf7fcb9658cf07d372f7372d0205897da66ccc2b797b",
