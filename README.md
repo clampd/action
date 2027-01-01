@@ -70,7 +70,7 @@ Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> #
 | `comment-on` | | an issue or pull request number, for events that are not about one, such as `workflow_dispatch` |
 | `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact |
 | `binary` | | testing only: a clampd binary to use instead of a verified release |
-| `token` | `github.token` | used to check the release's build attestation, and to post the comment; with `network: on`, the real token the proxy holds |
+| `token` | `github.token` | used to check the release's build attestation, to post the comment, and to fetch the default branch's `.clampd/` when the checkout kept no credentials (a private repository with `persist-credentials: false`); with `network: on`, the real token the proxy holds |
 | `network` | `off` | `on`: also decide every connection and name lookup of the job (see [Network mode](#network-mode)) |
 | `egress` | `record` | with `network: on`: `record` (every host allowed and listed) or `allowlist` (listed hosts only) |
 | `allow-hosts` | | with `egress: allowlist`: more hosts, one per line; each also allows its subdomains |

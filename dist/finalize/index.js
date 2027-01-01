@@ -149879,10 +149879,26 @@ function parseFinalizeInputs(get, run) {
 
 // ---- Network mode (doc 16 §12) ----
 
-// `ci init`'s arguments. With network on, the real token and the job's
-// secrets go on its standard input (`credentials`), never here.
-function initArgs(inputs, system) {
-  if (inputs.network !== "on") return ["ci", "init", ...(system ? ["--system"] : [])];
+// The first clampd whose `ci init` takes `--credentials` without network mode.
+const CREDENTIALS_SINCE = "0.3.21";
+
+// Does this clampd take `--credentials`? A test binary is the current code.
+function takesCredentials(version, binary) {
+  if (binary) return true;
+  const n = (v) => String(v).split(".").map((x) => Number.parseInt(x, 10) || 0);
+  const [a, b] = [n(version), n(CREDENTIALS_SINCE)];
+  for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  return true;
+}
+
+// `ci init`'s arguments. The real token (and with network on the job's
+// secrets) go on its standard input (`credentials`), never here. With network
+// off the token is only for fetching the trusted commit's `.clampd/` when the
+// checkout kept no credentials (a private repository; clampd-design OI-208).
+function initArgs(inputs, system, withToken = false) {
+  if (inputs.network !== "on") {
+    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : [])];
+  }
   return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
     ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
 }

@@ -30,7 +30,7 @@ inputs:
     description: "Testing only: path to a clampd binary to use instead of a verified release. The job summary says that the binary was not verified."
     default: ""
   token:
-    description: "Token for checking the release's build attestation with `gh`. With `network: on`, the real token the proxy holds for the agent's GitHub requests."
+    description: "Token for checking the release's build attestation with `gh`, and for fetching the default branch's `.clampd/` when the checkout kept no credentials (clampd 0.3.21 and later). With `network: on`, the real token the proxy holds for the agent's GitHub requests."
     default: ${{ github.token }}
   network:
     description: "`on`: Clampd also decides every connection and name lookup of the job (Linux runners with sudo), decrypts GitHub's own hosts, and the agent gets a placeholder token (output `github-token`) instead of the real one. `off`: only the agent's tool calls."

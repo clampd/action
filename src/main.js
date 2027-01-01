@@ -7,11 +7,11 @@ import path from "node:path";
 import { CHECKSUMS, DEFAULT_VERSION } from "./checksums.js";
 import {
   JOB_CA_CERT, MARKER, SIGNER, REPO, SYSTEM_BIN, childEnv, command, credentials, expectedSha,
-  holdsToken, initArgs, parseInputs, parseSecrets, releaseUrl, sha256, swapStored, target,
+  holdsToken, initArgs, takesCredentials, parseInputs, parseSecrets, releaseUrl, sha256, swapStored, target,
 } from "./lib.js";
 
-// `input`: written to the child's standard input (network mode's
-// credentials), never an argument or a variable.
+// `input`: written to the child's standard input (`ci init`'s credentials),
+// never an argument or a variable.
 function run(file, args, env, input) {
   const r = spawnSync(file, args, {
     env, input, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
@@ -163,9 +163,11 @@ async function main() {
     core.warning("network: on: give the agent this action's github-token output (claude-code-action: `github_token: ${{ steps.<this step's id>.outputs.github-token }}`); a GitHub App token it fetches itself is refused");
   }
   const env = childEnv(process.env, inputs, network ? userInfo() : null);
-  const c = command(bin, initArgs(inputs, system), env, system);
   const token = core.getInput("token");
-  const creds = network ? credentials(token, parseSecrets(core.getInput("secrets"))) : undefined;
+  const withToken = !network && token.trim() !== "" && takesCredentials(version, inputs.binary);
+  const c = command(bin, initArgs(inputs, system, withToken), env, system);
+  const creds = network ? credentials(token, parseSecrets(core.getInput("secrets")))
+    : withToken ? credentials(token, []) : undefined;
   const status = run(c.file, c.args, system ? c.env : { ...c.env }, creds);
   if (status !== 0) throw new Error(`clampd ci init failed (exit ${status})`);
   let net = null;

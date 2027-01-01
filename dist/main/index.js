@@ -31957,10 +31957,26 @@ function parseFinalizeInputs(get, run) {
 
 // ---- Network mode (doc 16 §12) ----
 
-// `ci init`'s arguments. With network on, the real token and the job's
-// secrets go on its standard input (`credentials`), never here.
-function initArgs(inputs, system) {
-  if (inputs.network !== "on") return ["ci", "init", ...(system ? ["--system"] : [])];
+// The first clampd whose `ci init` takes `--credentials` without network mode.
+const CREDENTIALS_SINCE = "0.3.21";
+
+// Does this clampd take `--credentials`? A test binary is the current code.
+function takesCredentials(version, binary) {
+  if (binary) return true;
+  const n = (v) => String(v).split(".").map((x) => Number.parseInt(x, 10) || 0);
+  const [a, b] = [n(version), n(CREDENTIALS_SINCE)];
+  for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  return true;
+}
+
+// `ci init`'s arguments. The real token (and with network on the job's
+// secrets) go on its standard input (`credentials`), never here. With network
+// off the token is only for fetching the trusted commit's `.clampd/` when the
+// checkout kept no credentials (a private repository; clampd-design OI-208).
+function initArgs(inputs, system, withToken = false) {
+  if (inputs.network !== "on") {
+    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : [])];
+  }
   return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
     ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
 }
@@ -32088,8 +32104,8 @@ function shouldComment(mode, parsed) {
 
 
 
-// `input`: written to the child's standard input (network mode's
-// credentials), never an argument or a variable.
+// `input`: written to the child's standard input (`ci init`'s credentials),
+// never an argument or a variable.
 function run(file, args, env, input) {
   const r = (0,external_node_child_process_namespaceObject.spawnSync)(file, args, {
     env, input, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
@@ -32241,9 +32257,11 @@ async function main() {
     warning("network: on: give the agent this action's github-token output (claude-code-action: `github_token: ${{ steps.<this step's id>.outputs.github-token }}`); a GitHub App token it fetches itself is refused");
   }
   const env = childEnv(process.env, inputs, network ? (0,external_node_os_namespaceObject.userInfo)() : null);
-  const c = command(bin, initArgs(inputs, system), env, system);
   const token = getInput("token");
-  const creds = network ? credentials(token, parseSecrets(getInput("secrets"))) : undefined;
+  const withToken = !network && token.trim() !== "" && takesCredentials(version, inputs.binary);
+  const c = command(bin, initArgs(inputs, system, withToken), env, system);
+  const creds = network ? credentials(token, parseSecrets(getInput("secrets")))
+    : withToken ? credentials(token, []) : undefined;
   const status = run(c.file, c.args, system ? c.env : { ...c.env }, creds);
   if (status !== 0) throw new Error(`clampd ci init failed (exit ${status})`);
   let net = null;

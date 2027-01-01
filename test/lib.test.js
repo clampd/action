@@ -91,7 +91,7 @@ test("comment targets and modes", () => {
   assert.equal(shouldComment("on-stop", parseSummary(SUMMARY)), true);
 });
 
-import { allowHost, basicOf, credentials, holdsToken, initArgs, parseSecrets, swapStored } from "../src/lib.js";
+import { allowHost, basicOf, credentials, holdsToken, initArgs, parseSecrets, swapStored, takesCredentials } from "../src/lib.js";
 
 test("network inputs: fixed sets, host names only, and only with network on", () => {
   const p = parseInputs(inputs({ network: "on", egress: "allowlist", "allow-hosts": "docs.example.org\n*.Example.com, x.dev" }));
@@ -108,9 +108,18 @@ test("network inputs: fixed sets, host names only, and only with network on", ()
 
 test("ci init's arguments carry no credential", () => {
   assert.deepEqual(initArgs(parseInputs(inputs()), true), ["ci", "init", "--system"]);
+  // OI-208: with network off the token goes on stdin too, for the trusted fetch.
+  assert.deepEqual(initArgs(parseInputs(inputs()), true, true), ["ci", "init", "--system", "--credentials"]);
+  assert.deepEqual(initArgs(parseInputs(inputs()), false, true), ["ci", "init", "--credentials"]);
   const p = parseInputs(inputs({ network: "on", egress: "allowlist", "allow-hosts": "a.example" }));
   assert.deepEqual(initArgs(p, true), ["ci", "init", "--system", "--network", "--github", "--egress",
     "allowlist", "--allow-host", "a.example"]);
+});
+
+test("--credentials only for a clampd that takes it", () => {
+  for (const v of ["0.3.20", "0.3.9", "0.2.99"]) assert.equal(takesCredentials(v, ""), false, v);
+  for (const v of ["0.3.21", "0.3.100", "0.4.0", "1.0.0"]) assert.equal(takesCredentials(v, ""), true, v);
+  assert.equal(takesCredentials("0.3.17", "/tmp/clampd"), true, "a test binary is the current code");
 });
 
 test("secrets from toJSON(secrets), a list or lines", () => {
