@@ -32040,6 +32040,14 @@ function artifactName(given, env) {
   return `clampd-evidence-${job}-${env.GITHUB_RUN_ATTEMPT || "1"}`;
 }
 
+// The dashboard reads only artifacts named clampd-evidence*; a custom name
+// that is not is still uploaded, with this warning. Null when it is fine.
+function artifactNameWarning(given) {
+  if (!given || given.startsWith("clampd-evidence")) return null;
+  return `artifact-name "${given}" does not start with clampd-evidence: ` +
+    "the evidence is uploaded, but the Clampd dashboard will not read it";
+}
+
 // ---- The issue or pull request comment (v0.1.1) ----
 
 // The rows, counts and exception drafts of `clampd ci finalize`'s summary.

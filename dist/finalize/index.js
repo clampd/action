@@ -149956,6 +149956,14 @@ function artifactName(given, env) {
   return `clampd-evidence-${job}-${env.GITHUB_RUN_ATTEMPT || "1"}`;
 }
 
+// The dashboard reads only artifacts named clampd-evidence*; a custom name
+// that is not is still uploaded, with this warning. Null when it is fine.
+function artifactNameWarning(given) {
+  if (!given || given.startsWith("clampd-evidence")) return null;
+  return `artifact-name "${given}" does not start with clampd-evidence: ` +
+    "the evidence is uploaded, but the Clampd dashboard will not read it";
+}
+
 // ---- The issue or pull request comment (v0.1.1) ----
 
 // The rows, counts and exception drafts of `clampd ci finalize`'s summary.
@@ -150065,6 +150073,8 @@ async function finish(bin, system, inputs) {
   if ((0,external_node_fs_.existsSync)(dir)) {
     const files = (0,external_node_fs_.readdirSync)(dir).map((f) => external_node_path_.join(dir, f));
     const name = artifactName(inputs.artifact, process.env);
+    const nameWarning = artifactNameWarning(inputs.artifact);
+    if (nameWarning) warning(nameWarning);
     const client = new DefaultArtifactClient();
     const digest = sha256((0,external_node_fs_.readFileSync)(external_node_path_.join(dir, "manifest.json")));
     try {

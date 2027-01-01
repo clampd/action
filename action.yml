@@ -24,7 +24,7 @@ inputs:
     description: "An issue or pull request number to comment on, for events that are not about one (such as workflow_dispatch)."
     default: ""
   artifact-name:
-    description: "Name of the evidence artifact. Empty: clampd-evidence-<job>-<attempt>."
+    description: "Name of the evidence artifact. Empty: clampd-evidence-<job>-<attempt>. The Clampd dashboard reads only artifacts whose name starts with clampd-evidence; any other name is uploaded with a warning and not read."
     default: ""
   binary:
     description: "Testing only: path to a clampd binary to use instead of a verified release. The job summary says that the binary was not verified."

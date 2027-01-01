@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  artifactName, childEnv, command, expectedSha, parseInputs, releaseUrl, target,
+  artifactName, artifactNameWarning, childEnv, command, expectedSha, parseInputs, releaseUrl, target,
 } from "../src/lib.js";
 
 const inputs = (o = {}) => (n) => ({ mode: "enforce", "fail-on": "block", comment: "on-stop", network: "off", egress: "record", ...o })[n] ?? "";
@@ -46,6 +46,12 @@ test("system mode goes through sudo -n env -i with the variables as arguments", 
 test("artifact names", () => {
   assert.equal(artifactName("", { GITHUB_JOB: "review", GITHUB_RUN_ATTEMPT: "2" }), "clampd-evidence-review-2");
   assert.equal(artifactName("mine", {}), "mine");
+});
+
+test("a custom artifact name the dashboard will not read is warned about", () => {
+  assert.equal(artifactNameWarning(""), null);
+  assert.equal(artifactNameWarning("clampd-evidence-e2e"), null);
+  assert.match(artifactNameWarning("mine"), /artifact-name "mine" does not start with clampd-evidence/);
 });
 
 import { code, commentBody, commentTarget, parseSummary, shouldComment } from "../src/lib.js";

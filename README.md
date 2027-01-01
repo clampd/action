@@ -68,7 +68,7 @@ Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> #
 | `trust-ref` | base commit | a 40-character commit whose `.clampd/` is trusted; default: the pull request's base commit, else the default branch |
 | `comment` | `on-stop` | comment Clampd's decisions on the issue or pull request the run is for: when a call was stopped (`on-stop`), `always`, or `never`. Needs `issues: write` or `pull-requests: write`; without them the action only warns |
 | `comment-on` | | an issue or pull request number, for events that are not about one, such as `workflow_dispatch` |
-| `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact |
+| `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact; the Clampd dashboard reads only names that start with `clampd-evidence`, so any other name is uploaded with a warning and not read |
 | `binary` | | testing only: a clampd binary to use instead of a verified release |
 | `token` | `github.token` | used to check the release's build attestation, to post the comment, and to fetch the default branch's `.clampd/` when the checkout kept no credentials (a private repository with `persist-credentials: false`); with `network: on`, the real token the proxy holds |
 | `network` | `off` | `on`: also decide every connection and name lookup of the job (see [Network mode](#network-mode)) |

@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  MARKER, SYSTEM_BIN, artifactName, childEnv, command, commentBody, commentTarget, parseSummary,
+  MARKER, SYSTEM_BIN, artifactName, artifactNameWarning, childEnv, command, commentBody, commentTarget, parseSummary,
   sha256, shouldComment, splitFinalize,
 } from "./lib.js";
 
@@ -49,6 +49,8 @@ export async function finish(bin, system, inputs) {
   if (existsSync(dir)) {
     const files = readdirSync(dir).map((f) => path.join(dir, f));
     const name = artifactName(inputs.artifact, process.env);
+    const nameWarning = artifactNameWarning(inputs.artifact);
+    if (nameWarning) core.warning(nameWarning);
     const client = new DefaultArtifactClient();
     const digest = sha256(readFileSync(path.join(dir, "manifest.json")));
     try {
