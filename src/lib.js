@@ -8,7 +8,7 @@ export const SYSTEM_BIN = "/usr/local/lib/clampd/clampd";
 // certificate in the system store.
 export const MARKER = "/etc/clampd/ci-run.json";
 export const JOB_CA_CERT = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
-export const MAX_ALLOW_HOSTS = 200;
+const MAX_ALLOW_HOSTS = 200;
 // sudo by its path, with a fixed PATH: never one the job's PATH names.
 export const SUDO = "/usr/bin/sudo";
 export const SUDO_ENV = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" };

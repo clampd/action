@@ -219,9 +219,11 @@ GitHub artifact attestations work in public repositories, and in private ones on
 
 ```sh
 npm ci --ignore-scripts
-npm test          # unit tests
+npm test          # npm run check:exports, then the unit tests
 npm run build     # dist/ must be committed and match the source
 ```
+
+`npm run check:exports` (`tools/check-unused-exports.mjs`) fails if a module in `src/` exports something that no module reachable from the entry files that `action.yml` and `finalize/action.yml` run imports. Exports that only tests import are listed but do not fail it.
 
 The end-to-end workflow builds clampd from source and runs the action on a real runner with the root-owned hook.
 
