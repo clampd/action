@@ -20,6 +20,8 @@ outputs:
     description: "`true` when the run fails by `fail-on`, or its evidence chain is broken."
   receipt:
     description: "With the main step's `dashboard` input: `sent`, or `not sent: <why>`."
+  tampered:
+    description: "In network mode, set when `ci finalize` found its caller tampered with (why): nothing is relaxed, the step is ended and the job fails. The receipt is still sent."
 runs:
   using: node24
   main: ../dist/finalize/index.js
