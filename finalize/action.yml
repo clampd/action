@@ -21,7 +21,7 @@ outputs:
   receipt:
     description: "With the main step's `dashboard` input: `sent`, or `not sent: <why>`."
   tampered:
-    description: "In network mode, set when `ci finalize` found its caller tampered with (why): nothing is relaxed, the step is ended and the job fails. The receipt is still sent."
+    description: "In network mode, set when `ci finalize` found that its caller may be running code an earlier step of this job put there (the reason). Report only: nothing else changes, and the job does not fail for it. The check is partial; run the agent in its own job."
 runs:
   using: node24
   main: ../dist/finalize/index.js
