@@ -69,7 +69,7 @@ Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> #
 | `comment` | `on-stop` | comment Clampd's decisions on the issue or pull request the run is for: when a call was stopped (`on-stop`), `always`, or `never`. Needs `issues: write` or `pull-requests: write`; without them the action only warns |
 | `comment-on` | | an issue or pull request number, for events that are not about one, such as `workflow_dispatch` |
 | `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact; the Clampd dashboard reads only names that start with `clampd-evidence`, so any other name is uploaded with a warning and not read |
-| `dashboard` | | a Clampd dashboard URL to send a receipt to after the evidence upload (see [Dashboard receipts](#dashboard-receipts-optional)); empty: nothing is sent |
+| `dashboard` | | a Clampd dashboard URL that `clampd ci finalize` sends a receipt to (see [Dashboard receipts](#dashboard-receipts-optional)); empty: nothing is sent |
 | `binary` | | testing only: a clampd binary to use instead of a verified release |
 | `token` | `github.token` | used to check the release's build attestation, to post the comment, and to fetch the default branch's `.clampd/` when the checkout kept no credentials (a private repository with `persist-credentials: false`); with `network: on`, the real token the proxy holds |
 | `network` | `off` | `on`: also decide every connection and name lookup of the job (see [Network mode](#network-mode)) |
@@ -77,7 +77,7 @@ Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> #
 | `allow-hosts` | | with `egress: allowlist`: more hosts, one per line; each also allows its subdomains |
 | `secrets` | | with `network: on`: the job's secret values to refuse in what is sent to GitHub, as `${{ toJSON(secrets) }}` or one per line; given to the proxy only |
 
-Outputs: `version`, `system` (`true` when the hook is root-owned), and with `network: on` `github-token` (the placeholder to give the agent).
+Outputs: `version`, `system` (`true` when the hook is root-owned), and with `network: on` `github-token` (the placeholder to give the agent). `clampd/action/finalize` has the outputs `evidence-dir`, `manifest`, `failed` and `receipt`; the main action's post step runs at the end of the job, so its results are in the job summary only.
 
 ## Network mode
 
@@ -105,6 +105,10 @@ The hook sees the agent's tool calls. `network: on` also covers the programs tho
 
 - **Give the agent `github-token`.** Without `github_token`, claude-code-action fetches a Claude GitHub App token itself, which the proxy refuses.
 - **`egress: allowlist`** allows GitHub, the model's API, Claude Code's installer, and the npm, PyPI, crates.io and Go registries. Add hosts with `allow-hosts`, or in the trusted `.clampd/` (`[[host_list]] extends = "clampd.ci_egress"`); a pull request's own `.clampd/` cannot add any.
+- **Identity tokens are decided** when the job has `id-token: write` (clampd 0.3.22 or later). Before finalize the agent gets a token only for an audience the trusted `.clampd/` lists (`[[value_list]] extends = "clampd.ci_oidc_audiences"`, for example `sts.amazonaws.com`), and `claude-code-github-action` once per job, before the agent's first call; any other token request gets a 403 that says why, in observe mode too. The runner's own token requests are left alone, and its tokens join the job's secrets: a GitHub request carrying one is refused. See [Network mode](https://github.com/clampd/clampd/blob/main/docs/guide/ci.md#network-mode).
+- **The dashboard is out of reach.** With `network: on` and `id-token: write`, a process of the job's user connecting to `api.clampd.dev` or to your `dashboard` by name, to your `dashboard`'s addresses under another name, or asking for a token for either, is treated as an attack: refused, and the job is suspended, after finalize too. An address your `dashboard` shares with another host the job looked up (a CDN's) is refused without suspending the job. `clampd ci finalize`, as root, sends the receipt itself.
+- **Only the workflow's own step finalizes.** `clampd ci finalize` checks that it was run through sudo by a direct child of the runner's `Runner.Worker`, the one `ci init` recorded. Called any other way (by the agent), it relaxes nothing, ends every process the agent left, suspends the job and fails. After `clampd/action/finalize` uploaded the evidence, the post step does nothing more; if that upload failed, the post step tries again with the same bundle, so the receipt's digest still matches.
+- **Run the agent in its own job for a trustworthy verdict.** The evidence chain, and what the receipt proves (the run's OIDC identity and the manifest digest root computed), hold; the job's pass or fail, its summary and the comment can be influenced by an agent that poisons later steps of the same job. The action warns when steps come after the agent in its job.
 - **Azure storage is refused while the agent can run,** because anyone can create a storage account named like GitHub's artifact store. `clampd/action/finalize`, right after the agent, ends what the agent left behind and then allows every host again, so the evidence upload and later `upload-artifact` steps work. Without it, the action's post step does this at the end of the job.
 - **Programs with their own certificate store** (a pip-installed `certifi`, Java) cannot reach GitHub's hosts through the proxy. Node is pointed at the job's certificate (`NODE_EXTRA_CA_CERTS`); git, curl, gh, Bun and Python's `ssl` use the system store.
 
@@ -149,12 +153,12 @@ Check a bundle offline with `clampd audit verify`.
 
 ### Dashboard receipts (optional)
 
-With the `dashboard` input, after the evidence is uploaded the action sends the dashboard a receipt, vouched for by the job's OIDC token (audience: the dashboard URL's origin and path, host in lower case, without a default port or trailing slash):
+With the `dashboard` input, `clampd ci finalize` sends the dashboard a receipt once it has written the evidence bundle, vouched for by the job's OIDC token (audience: the dashboard URL's origin and path, host in lower case, without a default port or trailing slash):
 
 - the run (`OWNER/REPO#<run id>.<attempt>`) and the job's key (`review`);
 - the sha256 of the bundle's `manifest.json`, by which the dashboard matches the receipt to the uploaded artifact.
 
-Nothing else: no records, calls, summaries or secrets. The job needs `permissions: id-token: write`; without it, or when the dashboard cannot be reached or refuses the receipt, the action warns once and the job goes on. **Without the input nothing leaves the runner**, even in a job that has `id-token: write`.
+Nothing else: no records, calls, summaries or secrets. The job needs `permissions: id-token: write`; without it, or when the dashboard cannot be reached or refuses the receipt within 10 seconds, the job summary says why (`Receipt to … not sent: …`, and the `receipt` output of `clampd/action/finalize`) and the job goes on. **Without the input nothing leaves the runner**, even in a job that has `id-token: write`. With `network: on`, finalize runs as root and reads the OIDC request variables from the calling step's own environment, so no process of the job's user is given the dashboard's token. The receipt proves the run's OIDC identity and the manifest digest root computed, nothing more: an agent that exfiltrates the runner's request token may be able to ask for its own token off the runner (to be settled by a test on a real runner), so the dashboard treats more than one manifest for the same run, attempt and job as a conflict.
 
 ```yaml
 permissions:
@@ -166,7 +170,7 @@ permissions:
           dashboard: https://api.clampd.dev
 ```
 
-The URL must be `https://` with no credentials, query or fragment. With `network: on` and `clampd/action/finalize`, give `dashboard` to the finalize step, which uploads the evidence; a `dashboard` on `clampd/action` itself is then not used, and the post step warns once.
+The URL must be `https://` with no credentials, query, fragment or percent escapes, and the path may hold only letters, digits and `-._~`; `clampd ci init` checks it, and a URL it refuses fails the step. The certificate is checked against the public web roots, so a dashboard behind a private CA cannot take receipts. `clampd/action/finalize` has no `dashboard` input: finalize sends the receipt to the dashboard `ci init` recorded. Pinned to a clampd older than 0.3.22 (`version:`), no receipt is sent and the action warns. This action release ships with clampd 0.3.22: its default version and pinned checksums move to 0.3.22 then.
 
 ### Signing the evidence
 

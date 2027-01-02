@@ -31828,6 +31828,9 @@ const SYSTEM_BIN = "/usr/local/lib/clampd/clampd";
 const MARKER = "/etc/clampd/ci-run.json";
 const JOB_CA_CERT = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
 const MAX_ALLOW_HOSTS = 200;
+// sudo by its path, with a fixed PATH: never one the job's PATH names.
+const SUDO = "/usr/bin/sudo";
+const SUDO_ENV = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" };
 
 // A host for `allow-hosts`, as clampd checks it: a DNS name of two labels or
 // more, with an optional leading `*.`; null if it is not one.
@@ -31889,8 +31892,8 @@ function parseInputs(get) {
     version,
     trustRef,
     artifact,
-    // Checked where the receipt is sent (src/receipt.js): a bad URL is a
-    // warning there, never a failed job.
+    // Checked by `ci init --dashboard`: a bad URL fails the step. `ci
+    // finalize` sends the receipt itself (doc 16 N5).
     dashboard: (get("dashboard") || "").trim(),
     binary: (get("binary") || "").trim(),
   };
@@ -31922,7 +31925,10 @@ function releaseUrl(version, tgt) {
 }
 
 // The variables `clampd ci init` and `ci finalize` read. sudo clears the
-// environment, so they are passed by name, never through a shell.
+// environment, so they are passed by name, never through a shell, and end up
+// on sudo's command line: none is a secret or names one. The OIDC request
+// variables are not among them: through sudo, clampd reads them as root from
+// this step's own environment (doc 16 N5).
 const PASSED = [
   "HOME", "PATH", "RUNNER_TEMP", "GITHUB_ACTOR", "GITHUB_EVENT_NAME",
   "GITHUB_EVENT_PATH", "GITHUB_JOB", "GITHUB_OUTPUT", "GITHUB_REPOSITORY",
@@ -31950,7 +31956,7 @@ function childEnv(env, inputs, user = null) {
 function command(bin, args, env, system) {
   if (!system) return { file: bin, args, env };
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-  return { file: "sudo", args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: {} };
+  return { file: SUDO, args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: SUDO_ENV };
 }
 
 // The finalize step's inputs; mode and fail-on are the run's own.
@@ -31969,11 +31975,15 @@ function parseFinalizeInputs(get, run) {
 // The first clampd whose `ci init` takes `--credentials` without network mode.
 const CREDENTIALS_SINCE = "0.3.21";
 
-// Does this clampd take `--credentials`? A test binary is the current code.
-function takesCredentials(version, binary) {
+// The first clampd whose `ci init` takes `--dashboard` and `--id-token`
+// (doc 16 N5).
+const DASHBOARD_SINCE = "0.3.22";
+
+// Is this clampd `since` or later? A test binary is the current code.
+function takes(since, version, binary) {
   if (binary) return true;
   const n = (v) => String(v).split(".").map((x) => Number.parseInt(x, 10) || 0);
-  const [a, b] = [n(version), n(CREDENTIALS_SINCE)];
+  const [a, b] = [n(version), n(since)];
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   return true;
 }
@@ -31982,12 +31992,17 @@ function takesCredentials(version, binary) {
 // secrets) go on its standard input (`credentials`), never here. With network
 // off the token is only for fetching the trusted commit's `.clampd/` when the
 // checkout kept no credentials (a private repository; clampd-design OI-208).
-function initArgs(inputs, system, withToken = false) {
+// `withDashboard`: the `dashboard` input goes to `ci init`, which records it
+// for the receipt `ci finalize` sends, and with network on keeps it from the
+// job's user. `withIdToken` (network on): the job has `id-token: write`, so
+// `ci init` must decide its identity tokens or fail; not a secret.
+function initArgs(inputs, { system = false, withToken = false, withDashboard = false, withIdToken = false } = {}) {
+  const dashboard = withDashboard && inputs.dashboard ? ["--dashboard", inputs.dashboard] : [];
   if (inputs.network !== "on") {
-    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : [])];
+    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : []), ...dashboard];
   }
   return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
-    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
+    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h]), ...dashboard, ...(withIdToken ? ["--id-token"] : [])];
 }
 
 // The job's secret values from the `secrets` input: `${{ toJSON(secrets) }}`
@@ -32003,6 +32018,16 @@ function parseSecrets(text) {
   }
   const values = Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : [v];
   return values.filter((s) => typeof s === "string" && s.length > 0);
+}
+
+// The runner's own tokens in the job's environment (doc 16 N5): the OIDC
+// request token and the runtime token (artifacts, cache). In network mode
+// they go to the proxy with the job's secrets, on standard input, so a
+// request that carries one is refused like any other secret.
+const RUNNER_TOKENS = ["ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN"];
+
+function runnerTokens(env) {
+  return RUNNER_TOKENS.map((k) => env[k]).filter((v) => typeof v === "string" && v !== "");
 }
 
 function credentials(token, secrets) {
@@ -32030,11 +32055,40 @@ function holdsToken(text, token) {
 // `key=value` outputs after the `<!-- clampd outputs -->` line.
 function splitFinalize(text) {
   const mark = "<!-- clampd outputs -->";
-  const at = text.indexOf(mark);
+  // The last marker: a summary that quotes it cannot forge outputs.
+  const at = text.lastIndexOf(mark);
   const summary = at < 0 ? text : text.slice(0, at);
   const outputs = at < 0 ? [] : text.slice(at + mark.length).split("\n")
     .map((l) => /^([a-z][a-z-]*)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]]);
   return { summary, outputs };
+}
+
+// `ci finalize`'s environment. Run as the step itself (no sudo), it also
+// gets the OIDC request variables, for the receipt it sends (doc 16 N5);
+// through sudo they are never passed (they would be on the command line),
+// and finalize reads them from this step's own environment as root.
+function finalizeEnv(env, inputs, system) {
+  const out = childEnv(env, inputs);
+  if (!system) {
+    for (const k of ["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]) {
+      if (env[k]) out[k] = env[k];
+    }
+  }
+  return out;
+}
+
+// Where the job records that its evidence was uploaded: the manifest's
+// sha256. The post step after clampd/action/finalize finds it and uploads
+// nothing again; `ci finalize` keeps the bundle it built first, so a
+// failed upload is tried again with the same manifest (doc 16 N5).
+function uploadedFile(env) {
+  return `${env.RUNNER_TEMP || "/tmp"}/clampd-evidence.uploaded`;
+}
+
+// Whether the evidence whose manifest has `digest` was uploaded already
+// (`recorded`: the record's text, or null).
+function wasUploaded(recorded, digest) {
+  return Boolean(digest) && String(recorded || "").trim() === digest;
 }
 
 function artifactName(given, env) {
@@ -32111,8 +32165,168 @@ function shouldComment(mode, parsed) {
   return parsed.rows.length > 0;
 }
 
+;// CONCATENATED MODULE: ./src/files.js
+// Reading a small file a process of the job's user may have put in place:
+// never through a link, never blocking on a pipe, never more than `max`
+// bytes. Tested in test/files.test.js.
+
+
+// The file's bytes, or null when it is not a regular file of at most `max`
+// bytes (or cannot be read).
+function readRegular(file, max) {
+  let fd;
+  try {
+    const st = (0,external_node_fs_namespaceObject.lstatSync)(file);
+    if (!st.isFile() || st.size > max) return null;
+    fd = (0,external_node_fs_namespaceObject.openSync)(file, external_node_fs_namespaceObject.constants.O_RDONLY | external_node_fs_namespaceObject.constants.O_NOFOLLOW | external_node_fs_namespaceObject.constants.O_NONBLOCK);
+    const at = (0,external_node_fs_namespaceObject.fstatSync)(fd);
+    if (!at.isFile() || at.size > max || at.ino !== st.ino || at.dev !== st.dev) return null;
+    const buf = Buffer.alloc(max + 1);
+    let n = 0;
+    for (let k; n <= max && (k = (0,external_node_fs_namespaceObject.readSync)(fd, buf, n, max + 1 - n, n)) > 0;) n += k;
+    return n > max ? null : buf.subarray(0, n);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) (0,external_node_fs_namespaceObject.closeSync)(fd);
+  }
+}
+
+;// CONCATENATED MODULE: ./src/workflow.js
+// Whether the agent shares its job with later steps (clampd-design OI-225):
+// read from the job's workflow file with a line-based scan of the job's
+// `steps:` list, no YAML parser. Anything it cannot read is "don't know",
+// and the action then says nothing. Tested in test/workflow.test.js.
+
+// The agent actions and CLIs clampd-control recognises
+// (sources/github/jobs.ts), kept the same.
+const AGENT_ACTIONS = [
+  "anthropics/claude-code-action",
+  "anthropics/claude-code-base-action",
+  "openai/codex-action",
+  "google-github-actions/run-gemini-cli",
+];
+const AGENT_CLI = /^(?:npx (?:-y |--yes )?)?(@anthropic-ai\/claude-code|claude|@openai\/codex|codex|@google\/gemini-cli|gemini)(?:@\S*)?(?:\s|$)/;
+
+const SHARED_JOB_WARNING = "steps after the agent in this job can be influenced by it; only the evidence chain " +
+  "and what the receipt proves hold — run the agent in its own job (docs/guide/ci.md)";
+
+// The workflow file's path in the workspace, from GITHUB_WORKFLOW_REF
+// (`owner/repo/.github/workflows/x.yml@ref`); null when it is not that.
+function workflowPath(ref) {
+  const m = /^[^/]+\/[^/]+\/(\.github\/workflows\/[^@]+)@/.exec(String(ref || ""));
+  return m && !m[1].split("/").includes("..") ? m[1] : null;
+}
+
+const indent = (l) => l.length - l.trimStart().length;
+// Longer lines are not read (a step's keys are short).
+const MAX_LINE = 8 << 10;
+// A line without its comment: `#` at the start or after a space, outside
+// quotes. One pass over the line.
+function uncomment(l) {
+  let quote = null;
+  for (let i = 0; i < l.length; i++) {
+    const c = l[i];
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === "#" && (i === 0 || l[i - 1] === " " || l[i - 1] === "\t")) {
+      return l.slice(0, i).trimEnd();
+    }
+  }
+  return l.trimEnd();
+}
+const scalar = (v) => v.trim().replace(/^(["'])(.*)\1$/, "$2");
+
+// The steps of job `job` in workflow text: each `{ uses, run }` (the first
+// line of `run`); null when the job or its steps cannot be found.
+function jobSteps(text, job) {
+  const lines = String(text).split(/\r?\n/).map((l) => (l.length > MAX_LINE ? "" : uncomment(l)));
+  const next = (from, pred) => {
+    for (let i = from; i < lines.length; i++) if (lines[i].trim() && pred(lines[i], i)) return i;
+    return -1;
+  };
+  const jobs = next(0, (l) => indent(l) === 0 && /^jobs\s*:\s*$/.test(l));
+  if (jobs < 0) return null;
+  const first = next(jobs + 1, () => true);
+  if (first < 0 || indent(lines[first]) === 0) return null;
+  const keyAt = indent(lines[first]);
+  const name = (l) => /^\s*(["']?)([^"':]+)\1\s*:\s*$/.exec(l)?.[2];
+  const start = next(jobs + 1, (l) => (indent(l) === 0) || (indent(l) === keyAt && name(l) === job));
+  if (start < 0 || indent(lines[start]) === 0) return null;
+  // The job's own keys, up to the next job.
+  const end = next(start + 1, (l) => indent(l) <= keyAt);
+  const body = lines.slice(start + 1, end < 0 ? lines.length : end);
+  const childAt = body.find((l) => l.trim()) ? indent(body.find((l) => l.trim())) : -1;
+  const s = body.findIndex((l) => indent(l) === childAt && /^\s*steps\s*:\s*$/.test(l));
+  if (s < 0) return null;
+  const steps = [];
+  let item = -1;
+  let keys = -1;
+  let block = null;
+  for (const l of body.slice(s + 1)) {
+    if (!l.trim()) continue;
+    const at = indent(l);
+    const dash = /^\s*-(\s+|$)/.exec(l);
+    if (item < 0) {
+      if (!dash) return null;
+      item = at;
+    }
+    if (at < item || (at === item && !dash)) break;
+    if (at === item && dash) {
+      steps.push({ uses: "", run: "" });
+      keys = dash[0].length;
+      block = null;
+      const rest = l.slice(dash[0].length);
+      if (!rest.trim()) {
+        keys = -1;
+        continue;
+      }
+    }
+    const step = steps[steps.length - 1];
+    const text = at === item ? l.slice(keys) : l.trimStart();
+    const col = at === item ? keys : at;
+    if (keys < 0) keys = col;
+    if (block) {
+      if (col > block.at) {
+        if (!step.run) step.run = l.trim();
+        continue;
+      }
+      block = null;
+    }
+    if (col !== keys) continue;
+    const kv = /^([A-Za-z_-]+)\s*:\s*(.*)$/.exec(text);
+    if (!kv) continue;
+    if (kv[1] === "uses") step.uses = scalar(kv[2]);
+    if (kv[1] === "run") {
+      if (/^[|>][-+0-9]*$/.test(kv[2].trim())) block = { at: col };
+      else step.run = scalar(kv[2]);
+    }
+  }
+  return steps.length ? steps : null;
+}
+
+const action = (uses) => uses.split("@")[0].toLowerCase();
+const isAgent = (s) => AGENT_ACTIONS.includes(action(s.uses)) || AGENT_CLI.test(s.run);
+const isFinalize = (s) => action(s.uses) === "clampd/action/finalize";
+
+// Whether a step other than clampd/action/finalize comes after the agent's:
+// the first recognised agent step after clampd/action, else the first step
+// after it that is not finalize. False when there is no such step.
+function sharesJob(steps) {
+  const at = (steps || []).findIndex((s) => action(s.uses) === "clampd/action");
+  if (at < 0) return false;
+  const after = steps.slice(at + 1);
+  let agent = after.findIndex(isAgent);
+  if (agent < 0) agent = after.findIndex((s) => !isFinalize(s));
+  return agent >= 0 && after.slice(agent + 1).some((s) => !isFinalize(s));
+}
+
 ;// CONCATENATED MODULE: ./src/main.js
 // Main step: get a verified clampd and run `clampd ci init` (doc 11 §5, §6).
+
+
 
 
 
@@ -32240,6 +32454,15 @@ async function download(version, tgt, token) {
   return { bin, provenance: "verified" };
 }
 
+// OI-225: whether steps after the agent share its job, from the workflow
+// file in the workspace. Unreadable: false, and nothing is said.
+function agentSharesJob() {
+  const file = workflowPath(process.env.GITHUB_WORKFLOW_REF);
+  if (!file || !process.env.GITHUB_WORKSPACE || !process.env.GITHUB_JOB) return false;
+  const text = readRegular(external_node_path_namespaceObject.join(process.env.GITHUB_WORKSPACE, file), 1 << 20);
+  return text !== null && sharesJob(jobSteps(text.toString("utf8"), process.env.GITHUB_JOB));
+}
+
 async function main() {
   const inputs = parseInputs((n) => getInput(n));
   const version = inputs.version || DEFAULT_VERSION;
@@ -32259,7 +32482,7 @@ async function main() {
   // Root-owned managed settings where the runner allows it (S6c): the
   // workflow and the repository cannot switch the hook off.
   const system = process.platform === "linux"
-    && (0,external_node_child_process_namespaceObject.spawnSync)("sudo", ["-n", "true"], { stdio: "ignore" }).status === 0;
+    && (0,external_node_child_process_namespaceObject.spawnSync)(SUDO, ["-n", "true"], { env: SUDO_ENV, stdio: "ignore" }).status === 0;
   if (!system) {
     warning("No passwordless sudo: the hook goes into the job user's Claude Code settings, which other steps in this job could change");
   }
@@ -32275,9 +32498,19 @@ async function main() {
   }
   const env = childEnv(process.env, inputs, network ? (0,external_node_os_namespaceObject.userInfo)() : null);
   const token = getInput("token");
-  const withToken = !network && token.trim() !== "" && takesCredentials(version, inputs.binary);
-  const c = command(bin, initArgs(inputs, system, withToken), env, system);
-  const creds = network ? credentials(token, parseSecrets(getInput("secrets")))
+  const withToken = !network && token.trim() !== "" && takes(CREDENTIALS_SINCE, version, inputs.binary);
+  // `ci init` records the dashboard, and `ci finalize` sends the receipt
+  // itself (doc 16 N5). An older clampd does not, so none is sent.
+  const withDashboard = inputs.dashboard !== "" && takes(DASHBOARD_SINCE, version, inputs.binary);
+  if (inputs.dashboard && !withDashboard) {
+    warning(`input dashboard needs clampd ${DASHBOARD_SINCE} or later; no receipt is sent`);
+  }
+  // The job has id-token: write: `ci init --network` then decides its
+  // identity tokens, or fails.
+  const withIdToken = network && Boolean(process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
+    && takes(DASHBOARD_SINCE, version, inputs.binary);
+  const c = command(bin, initArgs(inputs, { system, withToken, withDashboard, withIdToken }), env, system);
+  const creds = network ? credentials(token, [...parseSecrets(getInput("secrets")), ...runnerTokens(process.env)])
     : withToken ? credentials(token, []) : undefined;
   const status = run(c.file, c.args, system ? c.env : { ...c.env }, creds);
   if (status !== 0) throw new Error(`clampd ci init failed (exit ${status})`);
@@ -32286,6 +32519,8 @@ async function main() {
     net = networkSetup(token);
     for (const f of net.swapped) info(`The token actions/checkout kept in ${f} is now the placeholder`);
   }
+
+  if (agentSharesJob()) warning(SHARED_JOB_WARNING);
 
   saveState("bin", system ? SYSTEM_BIN : bin);
   saveState("system", String(system));

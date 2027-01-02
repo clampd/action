@@ -87843,7 +87843,7 @@ function isHttps(requestUrl) {
     const parsedUrl = new URL(requestUrl);
     return parsedUrl.protocol === 'https:';
 }
-class HttpClient {
+class lib_HttpClient {
     constructor(userAgent, handlers, requestOptions) {
         this._ignoreSslError = false;
         this._allowRedirects = true;
@@ -88450,7 +88450,7 @@ class BasicCredentialHandler {
         });
     }
 }
-class BearerCredentialHandler {
+class auth_BearerCredentialHandler {
     constructor(token) {
         this.token = token;
     }
@@ -88508,13 +88508,13 @@ var oidc_utils_awaiter = (undefined && undefined.__awaiter) || function (thisArg
 
 
 
-class OidcClient {
+class oidc_utils_OidcClient {
     static createHttpClient(allowRetry = true, maxRetry = 10) {
         const requestOptions = {
             allowRetries: allowRetry,
             maxRetries: maxRetry
         };
-        return new HttpClient('actions/oidc-client', [new BearerCredentialHandler(OidcClient.getRequestToken())], requestOptions);
+        return new HttpClient('actions/oidc-client', [new BearerCredentialHandler(oidc_utils_OidcClient.getRequestToken())], requestOptions);
     }
     static getRequestToken() {
         const token = process.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'];
@@ -88533,7 +88533,7 @@ class OidcClient {
     static getCall(id_token_url) {
         return oidc_utils_awaiter(this, void 0, void 0, function* () {
             var _a;
-            const httpclient = OidcClient.createHttpClient();
+            const httpclient = oidc_utils_OidcClient.createHttpClient();
             const res = yield httpclient
                 .getJson(id_token_url)
                 .catch(error => {
@@ -88552,13 +88552,13 @@ class OidcClient {
         return oidc_utils_awaiter(this, void 0, void 0, function* () {
             try {
                 // New ID Token is requested from action service
-                let id_token_url = OidcClient.getIDTokenUrl();
+                let id_token_url = oidc_utils_OidcClient.getIDTokenUrl();
                 if (audience) {
                     const encodedAudience = encodeURIComponent(audience);
                     id_token_url = `${id_token_url}&audience=${encodedAudience}`;
                 }
                 debug(`ID token url is ${id_token_url}`);
-                const id_token = yield OidcClient.getCall(id_token_url);
+                const id_token = yield oidc_utils_OidcClient.getCall(id_token_url);
                 setSecret(id_token);
                 return id_token;
             }
@@ -88848,7 +88848,7 @@ const _summary = new Summary();
  * @deprecated use `core.summary`
  */
 const markdownSummary = (/* unused pure expression or super */ null && (_summary));
-const summary = _summary;
+const summary_summary = _summary;
 //# sourceMappingURL=summary.js.map
 ;// CONCATENATED MODULE: ./node_modules/@actions/core/lib/path-utils.js
 
@@ -90156,7 +90156,7 @@ function exportVariable(name, val) {
  * console.log(`Using token: ${apiToken}`); // Outputs: "Using token: ***"
  * ```
  */
-function setSecret(secret) {
+function core_setSecret(secret) {
     command_issueCommand('add-mask', {}, secret);
 }
 /**
@@ -90278,7 +90278,7 @@ function isDebug() {
  * Writes debug message to user log
  * @param message debug message
  */
-function debug(message) {
+function core_debug(message) {
     command_issueCommand('debug', {}, message);
 }
 /**
@@ -92313,8 +92313,8 @@ function getBackendIdsFromToken() {
             workflowRunBackendId: scopeParts[1],
             workflowJobRunBackendId: scopeParts[2]
         };
-        debug(`Workflow Run Backend ID: ${ids.workflowRunBackendId}`);
-        debug(`Workflow Job Run Backend ID: ${ids.workflowJobRunBackendId}`);
+        core_debug(`Workflow Run Backend ID: ${ids.workflowRunBackendId}`);
+        core_debug(`Workflow Job Run Backend ID: ${ids.workflowJobRunBackendId}`);
         return ids;
     }
     throw InvalidJwtError;
@@ -92343,12 +92343,12 @@ function maskSigUrl(url) {
         const parsedUrl = new URL(url);
         const signature = parsedUrl.searchParams.get('sig');
         if (signature) {
-            setSecret(signature);
-            setSecret(encodeURIComponent(signature));
+            core_setSecret(signature);
+            core_setSecret(encodeURIComponent(signature));
         }
     }
     catch (error) {
-        debug(`Failed to parse URL: ${url} ${error instanceof Error ? error.message : String(error)}`);
+        core_debug(`Failed to parse URL: ${url} ${error instanceof Error ? error.message : String(error)}`);
     }
 }
 /**
@@ -92374,7 +92374,7 @@ function maskSigUrl(url) {
  */
 function maskSecretUrls(body) {
     if (typeof body !== 'object' || body === null) {
-        debug('body is not an object or is null');
+        core_debug('body is not an object or is null');
         return;
     }
     if ('signed_upload_url' in body &&
@@ -92421,8 +92421,8 @@ class ArtifactHttpClient {
         if (retryMultiplier) {
             this.retryMultiplier = retryMultiplier;
         }
-        this.httpClient = new HttpClient(userAgent, [
-            new BearerCredentialHandler(token)
+        this.httpClient = new lib_HttpClient(userAgent, [
+            new auth_BearerCredentialHandler(token)
         ]);
     }
     // This function satisfies the Rpc interface. It is compatible with the JSON
@@ -92430,7 +92430,7 @@ class ArtifactHttpClient {
     request(service, method, contentType, data) {
         return artifact_twirp_client_awaiter(this, void 0, void 0, function* () {
             const url = new URL(`/twirp/${service}/${method}`, this.baseUrl).href;
-            debug(`[Request] ${method} ${url}`);
+            core_debug(`[Request] ${method} ${url}`);
             const headers = {
                 'Content-Type': contentType
             };
@@ -92459,11 +92459,11 @@ class ArtifactHttpClient {
                         retryAfterSeconds = this.getRetryAfterSeconds(response);
                     }
                     rawBody = yield response.readBody();
-                    debug(`[Response] - ${response.message.statusCode}`);
-                    debug(`Headers: ${JSON.stringify(response.message.headers, null, 2)}`);
+                    core_debug(`[Response] - ${response.message.statusCode}`);
+                    core_debug(`Headers: ${JSON.stringify(response.message.headers, null, 2)}`);
                     const body = JSON.parse(rawBody);
                     maskSecretUrls(body);
-                    debug(`Body: ${JSON.stringify(body, null, 2)}`);
+                    core_debug(`Body: ${JSON.stringify(body, null, 2)}`);
                     if (this.isSuccessStatusCode(statusCode)) {
                         return { response, body };
                     }
@@ -92478,7 +92478,7 @@ class ArtifactHttpClient {
                 }
                 catch (error) {
                     if (error instanceof SyntaxError) {
-                        debug(`Raw Body: ${rawBody}`);
+                        core_debug(`Raw Body: ${rawBody}`);
                     }
                     if (error instanceof UsageError) {
                         throw error;
@@ -143434,7 +143434,7 @@ function uploadToBlobStorage(authenticatedUploadURL, uploadStream, contentType) 
         const bufferSize = getUploadChunkSize();
         const blobClient = new BlobClient(authenticatedUploadURL);
         const blockBlobClient = blobClient.getBlockBlobClient();
-        debug(`Uploading artifact to blob storage with maxConcurrency: ${maxConcurrency}, bufferSize: ${bufferSize}, contentType: ${contentType}`);
+        core_debug(`Uploading artifact to blob storage with maxConcurrency: ${maxConcurrency}, bufferSize: ${bufferSize}, contentType: ${contentType}`);
         const uploadCallback = (progress) => {
             info(`Uploaded bytes ${progress.loadedBytes}`);
             uploadByteCount = progress.loadedBytes;
@@ -143514,7 +143514,7 @@ class WaterMarkedUploadStream extends external_stream_.Transform {
 }
 function createRawFileUploadStream(filePath) {
     return stream_awaiter(this, void 0, void 0, function* () {
-        debug(`Creating raw file upload stream for: ${filePath}`);
+        core_debug(`Creating raw file upload stream for: ${filePath}`);
         const bufferSize = getUploadChunkSize();
         const uploadStream = new WaterMarkedUploadStream(bufferSize);
         // Check if symlink and resolve the source path
@@ -143555,7 +143555,7 @@ var zip_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _argu
 const DEFAULT_COMPRESSION_LEVEL = 6;
 function createZipUploadStream(uploadSpecification_1) {
     return zip_awaiter(this, arguments, void 0, function* (uploadSpecification, compressionLevel = DEFAULT_COMPRESSION_LEVEL) {
-        debug(`Creating Artifact archive with compressionLevel: ${compressionLevel}`);
+        core_debug(`Creating Artifact archive with compressionLevel: ${compressionLevel}`);
         const zip = archiver.create('zip', {
             highWaterMark: getUploadChunkSize(),
             zlib: { level: compressionLevel }
@@ -143584,8 +143584,8 @@ function createZipUploadStream(uploadSpecification_1) {
         }
         const bufferSize = getUploadChunkSize();
         const zipUploadStream = new WaterMarkedUploadStream(bufferSize);
-        debug(`Zip write high watermark value ${zipUploadStream.writableHighWaterMark}`);
-        debug(`Zip read high watermark value ${zipUploadStream.readableHighWaterMark}`);
+        core_debug(`Zip write high watermark value ${zipUploadStream.writableHighWaterMark}`);
+        core_debug(`Zip read high watermark value ${zipUploadStream.readableHighWaterMark}`);
         zip.pipe(zipUploadStream);
         zip.finalize();
         return zipUploadStream;
@@ -143609,10 +143609,10 @@ const zipWarningCallback = (error) => {
     }
 };
 const zipFinishCallback = () => {
-    debug('Zip stream for upload has finished.');
+    core_debug('Zip stream for upload has finished.');
 };
 const zipEndCallback = () => {
-    debug('Zip stream for upload has ended.');
+    core_debug('Zip stream for upload has ended.');
 };
 //# sourceMappingURL=zip.js.map
 ;// CONCATENATED MODULE: ./node_modules/@actions/artifact/lib/internal/upload/types.js
@@ -148933,7 +148933,7 @@ function streamExtract(url, directory, skipDecompress) {
             }
             catch (error) {
                 retryCount++;
-                debug(`Failed to download artifact after ${retryCount} retries due to ${error.message}. Retrying in 5 seconds...`);
+                core_debug(`Failed to download artifact after ${retryCount} retries due to ${error.message}. Retrying in 5 seconds...`);
                 // wait 5 seconds before retrying
                 yield new Promise(resolve => setTimeout(resolve, 5000));
             }
@@ -148944,7 +148944,7 @@ function streamExtract(url, directory, skipDecompress) {
 function streamExtractExternal(url_1, directory_1) {
     return download_artifact_awaiter(this, arguments, void 0, function* (url, directory, opts = {}) {
         const { timeout = 30 * 1000, skipDecompress = false } = opts;
-        const client = new HttpClient(getUserAgentString());
+        const client = new lib_HttpClient(getUserAgentString());
         const response = yield client.get(url);
         if (response.message.statusCode !== 200) {
             throw new Error(`Unexpected HTTP response from blob storage: ${response.message.statusCode} ${response.message.statusMessage}`);
@@ -148971,8 +148971,8 @@ function streamExtractExternal(url_1, directory_1) {
             // Use path.basename to extract only the filename component
             fileName = external_path_.basename(decodeURIComponent(rawName.trim()));
         }
-        debug(`Content-Type: ${contentType}, mimeType: ${mimeType}, urlEndsWithZip: ${urlEndsWithZip}, isZip: ${isZip}, skipDecompress: ${skipDecompress}`);
-        debug(`Content-Disposition: ${contentDisposition}, fileName: ${fileName}`);
+        core_debug(`Content-Type: ${contentType}, mimeType: ${mimeType}, urlEndsWithZip: ${urlEndsWithZip}, isZip: ${isZip}, skipDecompress: ${skipDecompress}`);
+        core_debug(`Content-Disposition: ${contentDisposition}, fileName: ${fileName}`);
         let sha256Digest = undefined;
         return new Promise((resolve, reject) => {
             const timerFn = () => {
@@ -148982,7 +148982,7 @@ function streamExtractExternal(url_1, directory_1) {
             };
             const timer = setTimeout(timerFn, timeout);
             const onError = (error) => {
-                debug(`response.message: Artifact download failed: ${error.message}`);
+                core_debug(`response.message: Artifact download failed: ${error.message}`);
                 clearTimeout(timer);
                 reject(error);
             };
@@ -149050,8 +149050,8 @@ function downloadArtifactPublic(artifactId, repositoryOwner, repositoryName, tok
             if (options === null || options === void 0 ? void 0 : options.expectedHash) {
                 if ((options === null || options === void 0 ? void 0 : options.expectedHash) !== extractResponse.sha256Digest) {
                     digestMismatch = true;
-                    debug(`Computed digest: ${extractResponse.sha256Digest}`);
-                    debug(`Expected digest: ${options.expectedHash}`);
+                    core_debug(`Computed digest: ${extractResponse.sha256Digest}`);
+                    core_debug(`Expected digest: ${options.expectedHash}`);
                 }
             }
         }
@@ -149093,8 +149093,8 @@ function downloadArtifactInternal(artifactId, options) {
             if (options === null || options === void 0 ? void 0 : options.expectedHash) {
                 if ((options === null || options === void 0 ? void 0 : options.expectedHash) !== extractResponse.sha256Digest) {
                     digestMismatch = true;
-                    debug(`Computed digest: ${extractResponse.sha256Digest}`);
-                    debug(`Expected digest: ${options.expectedHash}`);
+                    core_debug(`Computed digest: ${extractResponse.sha256Digest}`);
+                    core_debug(`Expected digest: ${options.expectedHash}`);
                 }
             }
         }
@@ -149107,11 +149107,11 @@ function downloadArtifactInternal(artifactId, options) {
 function resolveOrCreateDirectory() {
     return download_artifact_awaiter(this, arguments, void 0, function* (downloadPath = getGitHubWorkspaceDir()) {
         if (!(yield download_artifact_exists(downloadPath))) {
-            debug(`Artifact destination folder does not exist, creating: ${downloadPath}`);
+            core_debug(`Artifact destination folder does not exist, creating: ${downloadPath}`);
             yield promises_namespaceObject.mkdir(downloadPath, { recursive: true });
         }
         else {
-            debug(`Artifact destination folder already exists: ${downloadPath}`);
+            core_debug(`Artifact destination folder already exists: ${downloadPath}`);
         }
         return downloadPath;
     });
@@ -149137,7 +149137,7 @@ function getRetryOptions(defaultOptions, retries = defaultMaxRetryNumber, exempt
     // see: https://github.com/actions/toolkit/blob/4fbc5c941a57249b19562015edbd72add14be93d/packages/github/src/utils.ts#L15
     // We pass these in here so they are not overridden.
     const requestOptions = Object.assign(Object.assign({}, defaultOptions.request), { retries });
-    debug(`GitHub client configured with: (retries: ${requestOptions.retries}, retry-exempt-status-code: ${(_a = retryOptions.doNotRetry) !== null && _a !== void 0 ? _a : 'octokit default: [400, 401, 403, 404, 422]'})`);
+    core_debug(`GitHub client configured with: (retries: ${requestOptions.retries}, retry-exempt-status-code: ${(_a = retryOptions.doNotRetry) !== null && _a !== void 0 ? _a : 'octokit default: [400, 401, 403, 404, 422]'})`);
     return [retryOptions, requestOptions];
 }
 //# sourceMappingURL=retry-options.js.map
@@ -149306,7 +149306,7 @@ function getArtifactPublic(artifactName, workflowRunId, repositoryOwner, reposit
         let artifact = getArtifactResp.data.artifacts[0];
         if (getArtifactResp.data.artifacts.length > 1) {
             artifact = getArtifactResp.data.artifacts.sort((a, b) => b.id - a.id)[0];
-            debug(`More than one artifact found for a single name, returning newest (id: ${artifact.id})`);
+            core_debug(`More than one artifact found for a single name, returning newest (id: ${artifact.id})`);
         }
         return {
             artifact: {
@@ -149340,7 +149340,7 @@ function getArtifactInternal(artifactName) {
         let artifact = res.artifacts[0];
         if (res.artifacts.length > 1) {
             artifact = res.artifacts.sort((a, b) => Number(b.databaseId) - Number(a.databaseId))[0];
-            debug(`More than one artifact found for a single name, returning newest (id: ${artifact.databaseId})`);
+            core_debug(`More than one artifact found for a single name, returning newest (id: ${artifact.databaseId})`);
         }
         return {
             artifact: {
@@ -149420,7 +149420,7 @@ function deleteArtifactInternal(artifactName) {
         let artifact = listRes.artifacts[0];
         if (listRes.artifacts.length > 1) {
             artifact = listRes.artifacts.sort((a, b) => Number(b.databaseId) - Number(a.databaseId))[0];
-            debug(`More than one artifact found for a single name, returning newest (id: ${artifact.databaseId})`);
+            core_debug(`More than one artifact found for a single name, returning newest (id: ${artifact.databaseId})`);
         }
         const req = {
             workflowRunBackendId: artifact.workflowRunBackendId,
@@ -149502,7 +149502,7 @@ function listArtifactsPublic(workflowRunId_1, repositoryOwner_1, repositoryName_
         currentPageNumber++;
         // Iterate over any remaining pages
         for (currentPageNumber; currentPageNumber <= numberOfPages; currentPageNumber++) {
-            debug(`Fetching page ${currentPageNumber} of artifact list`);
+            core_debug(`Fetching page ${currentPageNumber} of artifact list`);
             const { data: listArtifactResponse } = yield github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts', {
                 owner: repositoryOwner,
                 repo: repositoryName,
@@ -149732,101 +149732,30 @@ const client = new DefaultArtifactClient();
 const external_node_child_process_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:child_process");
 // EXTERNAL MODULE: external "node:path"
 var external_node_path_ = __nccwpck_require__(76760);
-;// CONCATENATED MODULE: ./src/receipt.js
-// The CI receipt (clampd-design doc 29 §3.3, §6.4): only when the job sets
-// the `dashboard` input, after the evidence is uploaded, the job's OIDC token
-// vouches to the dashboard for the run and the manifest's digest. Without the
-// input nothing is requested or sent. Tested in test/receipt.test.js.
+;// CONCATENATED MODULE: ./src/files.js
+// Reading a small file a process of the job's user may have put in place:
+// never through a link, never blocking on a pipe, never more than `max`
+// bytes. Tested in test/files.test.js.
 
-const RECEIPT_PATH = "/v1/ci/receipts";
-const RECEIPT_TIMEOUT_MS = 10_000;
-const LOCAL = ["localhost", "127.0.0.1"];
 
-// The `dashboard` input: `{ url }` to send to and the token's audience (the
-// parsed URL's origin and path: host lowercased, default port dropped, no
-// trailing slash), `{ warning }` when it cannot be used, or `{}` when empty.
-function dashboardUrl(given) {
-  const text = String(given || "").trim();
-  if (!text) return {};
-  const bad = (why) => ({ warning: `input dashboard: ${why}; no receipt is sent` });
-  let u;
+// The file's bytes, or null when it is not a regular file of at most `max`
+// bytes (or cannot be read).
+function readRegular(file, max) {
+  let fd;
   try {
-    u = new URL(text);
+    const st = (0,external_node_fs_.lstatSync)(file);
+    if (!st.isFile() || st.size > max) return null;
+    fd = (0,external_node_fs_.openSync)(file, external_node_fs_.constants.O_RDONLY | external_node_fs_.constants.O_NOFOLLOW | external_node_fs_.constants.O_NONBLOCK);
+    const at = (0,external_node_fs_.fstatSync)(fd);
+    if (!at.isFile() || at.size > max || at.ino !== st.ino || at.dev !== st.dev) return null;
+    const buf = Buffer.alloc(max + 1);
+    let n = 0;
+    for (let k; n <= max && (k = (0,external_node_fs_.readSync)(fd, buf, n, max + 1 - n, n)) > 0;) n += k;
+    return n > max ? null : buf.subarray(0, n);
   } catch {
-    return bad("not a URL");
-  }
-  if (!(u.protocol === "https:" || (u.protocol === "http:" && LOCAL.includes(u.hostname)))) {
-    return bad("must be https://");
-  }
-  if (u.username || u.password) return bad("must not hold credentials");
-  if (/[?#\s]/.test(text)) return bad("must have no query, fragment or spaces");
-  return { url: u.origin + u.pathname.replace(/\/+$/, "") };
-}
-
-// The receipt's body. `digest`: the hex sha256 of manifest.json's bytes, by
-// which the server matches the receipt to the uploaded evidence.
-function receiptBody(env, digest) {
-  return {
-    v: 1,
-    run: `${env.GITHUB_REPOSITORY}#${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT || "1"}`,
-    job: env.GITHUB_JOB || "",
-    manifest: `sha256:${digest}`,
-  };
-}
-
-// With `network: on` and clampd/action/finalize, the post step sends
-// nothing, so a `dashboard` given to clampd/action itself is not used.
-function finalizedDashboardWarning(inputs) {
-  if (!inputs?.dashboard) return null;
-  return "input dashboard of clampd/action is not used: clampd/action/finalize uploaded the evidence; " +
-    "set dashboard on clampd/action/finalize in network mode";
-}
-
-// `promise`, or the signal's reason once it aborts, whichever is first.
-function within(promise, signal) {
-  return new Promise((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    if (signal.aborted) return stop();
-    signal.addEventListener("abort", stop, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
-  });
-}
-
-const receipt_short = (s) => String(s || "").split("\n")[0].slice(0, 80);
-
-// Send the receipt. Never throws: every failure is one warning, and neither
-// the token nor the response body is ever logged. `deps`: `getIDToken`,
-// `setSecret`, `fetch`, `info`, `warning`, and `timeoutMs` for tests. One
-// deadline covers the token request and the POST.
-async function sendReceipt(given, digest, env, deps) {
-  const { url, warning } = dashboardUrl(given);
-  if (warning) deps.warning(warning);
-  if (!url) return;
-  const host = new URL(url).host;
-  if (!env.ACTIONS_ID_TOKEN_REQUEST_URL) {
-    deps.warning("Receipt not sent: the job needs permissions: id-token: write to send a receipt");
-    return;
-  }
-  const ms = deps.timeoutMs ?? RECEIPT_TIMEOUT_MS;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(new DOMException("timed out", "TimeoutError")), ms);
-  try {
-    const token = await within(Promise.resolve().then(() => deps.getIDToken(url)), ac.signal);
-    deps.setSecret(token);
-    const res = await deps.fetch(`${url}${RECEIPT_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify(receiptBody(env, digest)),
-      redirect: "error",
-      signal: ac.signal,
-    });
-    if (res.ok) deps.info(`Receipt sent to ${host}`);
-    else deps.warning(`Receipt to ${host} not sent: HTTP ${res.status} ${receipt_short(res.statusText)}`.trimEnd());
-  } catch (e) {
-    const why = e?.name === "TimeoutError" || ac.signal.aborted ? `no answer in ${ms / 1000} s` : receipt_short(e?.message);
-    deps.warning(`Receipt to ${host} not sent: ${why}`);
+    return null;
   } finally {
-    clearTimeout(timer);
+    if (fd !== undefined) (0,external_node_fs_.closeSync)(fd);
   }
 }
 
@@ -149842,6 +149771,9 @@ const SYSTEM_BIN = "/usr/local/lib/clampd/clampd";
 const MARKER = "/etc/clampd/ci-run.json";
 const JOB_CA_CERT = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
 const MAX_ALLOW_HOSTS = 200;
+// sudo by its path, with a fixed PATH: never one the job's PATH names.
+const SUDO = "/usr/bin/sudo";
+const SUDO_ENV = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" };
 
 // A host for `allow-hosts`, as clampd checks it: a DNS name of two labels or
 // more, with an optional leading `*.`; null if it is not one.
@@ -149903,8 +149835,8 @@ function parseInputs(get) {
     version,
     trustRef,
     artifact,
-    // Checked where the receipt is sent (src/receipt.js): a bad URL is a
-    // warning there, never a failed job.
+    // Checked by `ci init --dashboard`: a bad URL fails the step. `ci
+    // finalize` sends the receipt itself (doc 16 N5).
     dashboard: (get("dashboard") || "").trim(),
     binary: (get("binary") || "").trim(),
   };
@@ -149936,7 +149868,10 @@ function releaseUrl(version, tgt) {
 }
 
 // The variables `clampd ci init` and `ci finalize` read. sudo clears the
-// environment, so they are passed by name, never through a shell.
+// environment, so they are passed by name, never through a shell, and end up
+// on sudo's command line: none is a secret or names one. The OIDC request
+// variables are not among them: through sudo, clampd reads them as root from
+// this step's own environment (doc 16 N5).
 const PASSED = [
   "HOME", "PATH", "RUNNER_TEMP", "GITHUB_ACTOR", "GITHUB_EVENT_NAME",
   "GITHUB_EVENT_PATH", "GITHUB_JOB", "GITHUB_OUTPUT", "GITHUB_REPOSITORY",
@@ -149964,7 +149899,7 @@ function childEnv(env, inputs, user = null) {
 function command(bin, args, env, system) {
   if (!system) return { file: bin, args, env };
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-  return { file: "sudo", args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: {} };
+  return { file: SUDO, args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: SUDO_ENV };
 }
 
 // The finalize step's inputs; mode and fail-on are the run's own.
@@ -149983,11 +149918,15 @@ function parseFinalizeInputs(get, run) {
 // The first clampd whose `ci init` takes `--credentials` without network mode.
 const CREDENTIALS_SINCE = "0.3.21";
 
-// Does this clampd take `--credentials`? A test binary is the current code.
-function takesCredentials(version, binary) {
+// The first clampd whose `ci init` takes `--dashboard` and `--id-token`
+// (doc 16 N5).
+const DASHBOARD_SINCE = "0.3.22";
+
+// Is this clampd `since` or later? A test binary is the current code.
+function takes(since, version, binary) {
   if (binary) return true;
   const n = (v) => String(v).split(".").map((x) => Number.parseInt(x, 10) || 0);
-  const [a, b] = [n(version), n(CREDENTIALS_SINCE)];
+  const [a, b] = [n(version), n(since)];
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   return true;
 }
@@ -149996,12 +149935,17 @@ function takesCredentials(version, binary) {
 // secrets) go on its standard input (`credentials`), never here. With network
 // off the token is only for fetching the trusted commit's `.clampd/` when the
 // checkout kept no credentials (a private repository; clampd-design OI-208).
-function initArgs(inputs, system, withToken = false) {
+// `withDashboard`: the `dashboard` input goes to `ci init`, which records it
+// for the receipt `ci finalize` sends, and with network on keeps it from the
+// job's user. `withIdToken` (network on): the job has `id-token: write`, so
+// `ci init` must decide its identity tokens or fail; not a secret.
+function initArgs(inputs, { system = false, withToken = false, withDashboard = false, withIdToken = false } = {}) {
+  const dashboard = withDashboard && inputs.dashboard ? ["--dashboard", inputs.dashboard] : [];
   if (inputs.network !== "on") {
-    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : [])];
+    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : []), ...dashboard];
   }
   return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
-    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
+    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h]), ...dashboard, ...(withIdToken ? ["--id-token"] : [])];
 }
 
 // The job's secret values from the `secrets` input: `${{ toJSON(secrets) }}`
@@ -150017,6 +149961,16 @@ function parseSecrets(text) {
   }
   const values = Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : [v];
   return values.filter((s) => typeof s === "string" && s.length > 0);
+}
+
+// The runner's own tokens in the job's environment (doc 16 N5): the OIDC
+// request token and the runtime token (artifacts, cache). In network mode
+// they go to the proxy with the job's secrets, on standard input, so a
+// request that carries one is refused like any other secret.
+const RUNNER_TOKENS = (/* unused pure expression or super */ null && (["ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN"]));
+
+function runnerTokens(env) {
+  return RUNNER_TOKENS.map((k) => env[k]).filter((v) => typeof v === "string" && v !== "");
 }
 
 function credentials(token, secrets) {
@@ -150044,11 +149998,40 @@ function holdsToken(text, token) {
 // `key=value` outputs after the `<!-- clampd outputs -->` line.
 function splitFinalize(text) {
   const mark = "<!-- clampd outputs -->";
-  const at = text.indexOf(mark);
+  // The last marker: a summary that quotes it cannot forge outputs.
+  const at = text.lastIndexOf(mark);
   const summary = at < 0 ? text : text.slice(0, at);
   const outputs = at < 0 ? [] : text.slice(at + mark.length).split("\n")
     .map((l) => /^([a-z][a-z-]*)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]]);
   return { summary, outputs };
+}
+
+// `ci finalize`'s environment. Run as the step itself (no sudo), it also
+// gets the OIDC request variables, for the receipt it sends (doc 16 N5);
+// through sudo they are never passed (they would be on the command line),
+// and finalize reads them from this step's own environment as root.
+function finalizeEnv(env, inputs, system) {
+  const out = childEnv(env, inputs);
+  if (!system) {
+    for (const k of ["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]) {
+      if (env[k]) out[k] = env[k];
+    }
+  }
+  return out;
+}
+
+// Where the job records that its evidence was uploaded: the manifest's
+// sha256. The post step after clampd/action/finalize finds it and uploads
+// nothing again; `ci finalize` keeps the bundle it built first, so a
+// failed upload is tried again with the same manifest (doc 16 N5).
+function uploadedFile(env) {
+  return `${env.RUNNER_TEMP || "/tmp"}/clampd-evidence.uploaded`;
+}
+
+// Whether the evidence whose manifest has `digest` was uploaded already
+// (`recorded`: the record's text, or null).
+function wasUploaded(recorded, digest) {
+  return Boolean(digest) && String(recorded || "").trim() === digest;
 }
 
 function artifactName(given, env) {
@@ -150126,11 +150109,14 @@ function shouldComment(mode, parsed) {
 }
 
 ;// CONCATENATED MODULE: ./src/finish.js
-// `clampd ci finalize`, then upload the evidence (doc 11 §9) and, with the
-// `dashboard` input, send the receipt (src/receipt.js): the post step,
-// or `clampd/action/finalize` as a step of its own (doc 16 §12). Runs even
-// when the job failed. Signing is a separate job (README), so the evidence
-// is signed where the agent never ran.
+// `clampd ci finalize`, which also sends the dashboard's receipt itself
+// (doc 16 N5), then upload the evidence (doc 11 §9): the post step, or
+// `clampd/action/finalize` as a step of its own (doc 16 §12), and the post
+// step again after it. Runs even when the job failed. In network mode the
+// upload is recorded (the manifest's sha256), and a later run that finds the
+// same manifest uploaded does nothing more: `ci finalize` keeps the bundle it
+// built first, so an upload that failed is tried again with it. Signing is a
+// separate job (README), so the evidence is signed where the agent never ran.
 
 
 
@@ -150149,44 +150135,63 @@ function marked() {
 }
 
 async function finish(bin, system, inputs) {
-  const env = childEnv(process.env, inputs);
+  // Read once, before finalize marks the run finalized.
+  const run = marked();
   let r;
-  if (marked()?.network) {
+  let summary = null;
+  let untrusted = null;
+  if (run?.network) {
     // Network mode: sudo allows only this exact line (doc 16 §10.1), and
     // finalize takes the job's values from the marker and writes the
     // summary and outputs to its standard output.
-    r = (0,external_node_child_process_namespaceObject.spawnSync)("sudo", ["-n", SYSTEM_BIN, "ci", "finalize"], {
-      env: { PATH: process.env.PATH || "/usr/bin:/bin" }, encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20,
+    r = (0,external_node_child_process_namespaceObject.spawnSync)(SUDO, ["-n", SYSTEM_BIN, "ci", "finalize"], {
+      env: SUDO_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20,
     });
-    const { summary, outputs } = splitFinalize(r.stdout || "");
-    process.stdout.write(summary);
-    if (process.env.GITHUB_STEP_SUMMARY) (0,external_node_fs_.appendFileSync)(process.env.GITHUB_STEP_SUMMARY, summary);
-    for (const [k, v] of outputs) setOutput(k, v);
+    const split = splitFinalize(r.stdout || "");
+    summary = split.summary;
+    for (const [k, v] of split.outputs) setOutput(k, v);
+    untrusted = split.outputs.find(([k]) => k === "evidence")?.[1] ?? null;
   } else {
-    const c = command(bin, ["ci", "finalize"], env, system);
+    const c = command(bin, ["ci", "finalize"], finalizeEnv(process.env, inputs, system), system);
     r = (0,external_node_child_process_namespaceObject.spawnSync)(c.file, c.args, { env: c.env, stdio: "inherit" });
   }
   const failed = r.error ? r.error.message : r.status !== 0 ? `exit ${r.status}` : null;
+  const done = () => {
+    if (failed) setFailed(`clampd ci finalize: ${failed}; see the job summary`);
+  };
 
-  await comment(inputs, marked());
-
-  // Upload whatever finalize wrote, even when it failed the run.
   const dir = external_node_path_.join(process.env.RUNNER_TEMP || "/tmp", "clampd-evidence");
-  if ((0,external_node_fs_.existsSync)(dir)) {
+  const manifest = external_node_path_.join(dir, "manifest.json");
+  // The job user's folder: a small regular file only.
+  const bytes = readRegular(manifest, 1 << 20);
+  const digest = bytes ? sha256(bytes) : "";
+  const record = uploadedFile(process.env);
+  // The record is the job user's file: only a small regular one counts.
+  if (run?.network && wasUploaded(readRegular(record, 256)?.toString(), digest)) {
+    info(`The evidence (manifest sha256 ${digest}) was finalized and uploaded earlier in this job`);
+    return done();
+  }
+  if (summary !== null) {
+    process.stdout.write(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) (0,external_node_fs_.appendFileSync)(process.env.GITHUB_STEP_SUMMARY, summary);
+  }
+  await comment(inputs, run);
+
+  // Upload whatever finalize wrote, even when it failed the run; not a
+  // folder finalize found changed since it built it.
+  if (untrusted) {
+    warning(`Evidence not uploaded: ${untrusted}`);
+  } else if (digest) {
     const files = (0,external_node_fs_.readdirSync)(dir).map((f) => external_node_path_.join(dir, f));
     const name = artifactName(inputs.artifact, process.env);
     const nameWarning = artifactNameWarning(inputs.artifact);
     if (nameWarning) warning(nameWarning);
     const client = new DefaultArtifactClient();
-    const digest = sha256((0,external_node_fs_.readFileSync)(external_node_path_.join(dir, "manifest.json")));
     try {
       const up = await client.uploadArtifact(name, files, dir, { retentionDays: 90 });
+      if (run?.network) (0,external_node_fs_.writeFileSync)(record, digest);
       info(`Evidence uploaded as artifact ${name} (${up.id})`);
-      await sendReceipt(inputs.dashboard, digest, process.env, {
-        getIDToken: getIDToken, setSecret: setSecret, fetch, info: info, warning: warning,
-      });
-      await summary
+      await summary_summary
         .addRaw(`\nEvidence: artifact \`${name}\`, manifest sha256 \`${digest}\`. ` +
           "Check the record with `clampd audit verify`.\n")
         .write();
@@ -150196,7 +150201,7 @@ async function finish(bin, system, inputs) {
   } else {
     warning("clampd ci finalize wrote no evidence folder");
   }
-  if (failed) setFailed(`clampd ci finalize: ${failed}; see the job summary`);
+  done();
 }
 
 // Clampd's decisions on the issue or pull request (v0.1.1). A failure to
@@ -150241,7 +150246,8 @@ async function comment(inputs, run) {
 // `clampd/action/finalize`: `clampd ci finalize` and the evidence upload as a
 // step of their own, right after the agent (doc 16 §12, network mode). It
 // ends what the agent left behind and switches egress to record, so later
-// steps can upload artifacts; the main action's post step then does nothing.
+// steps can upload artifacts. The main action's post step runs after it and
+// uploads only what this step did not (src/finish.js).
 
 
 
@@ -150250,10 +150256,6 @@ async function main() {
   const run = marked();
   if (!run?.network) {
     throw new Error("clampd/action/finalize needs clampd/action with network: on earlier in this job");
-  }
-  if (run.finalized) {
-    info("Clampd was already finalized in this job");
-    return;
   }
   const inputs = parseFinalizeInputs((n) => getInput(n), run);
   await finish(SYSTEM_BIN, true, inputs);

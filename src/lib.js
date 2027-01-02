@@ -9,6 +9,9 @@ export const SYSTEM_BIN = "/usr/local/lib/clampd/clampd";
 export const MARKER = "/etc/clampd/ci-run.json";
 export const JOB_CA_CERT = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
 export const MAX_ALLOW_HOSTS = 200;
+// sudo by its path, with a fixed PATH: never one the job's PATH names.
+export const SUDO = "/usr/bin/sudo";
+export const SUDO_ENV = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" };
 
 // A host for `allow-hosts`, as clampd checks it: a DNS name of two labels or
 // more, with an optional leading `*.`; null if it is not one.
@@ -70,8 +73,8 @@ export function parseInputs(get) {
     version,
     trustRef,
     artifact,
-    // Checked where the receipt is sent (src/receipt.js): a bad URL is a
-    // warning there, never a failed job.
+    // Checked by `ci init --dashboard`: a bad URL fails the step. `ci
+    // finalize` sends the receipt itself (doc 16 N5).
     dashboard: (get("dashboard") || "").trim(),
     binary: (get("binary") || "").trim(),
   };
@@ -103,7 +106,10 @@ export function releaseUrl(version, tgt) {
 }
 
 // The variables `clampd ci init` and `ci finalize` read. sudo clears the
-// environment, so they are passed by name, never through a shell.
+// environment, so they are passed by name, never through a shell, and end up
+// on sudo's command line: none is a secret or names one. The OIDC request
+// variables are not among them: through sudo, clampd reads them as root from
+// this step's own environment (doc 16 N5).
 export const PASSED = [
   "HOME", "PATH", "RUNNER_TEMP", "GITHUB_ACTOR", "GITHUB_EVENT_NAME",
   "GITHUB_EVENT_PATH", "GITHUB_JOB", "GITHUB_OUTPUT", "GITHUB_REPOSITORY",
@@ -131,7 +137,7 @@ export function childEnv(env, inputs, user = null) {
 export function command(bin, args, env, system) {
   if (!system) return { file: bin, args, env };
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-  return { file: "sudo", args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: {} };
+  return { file: SUDO, args: ["-n", "/usr/bin/env", "-i", ...pairs, bin, ...args], env: SUDO_ENV };
 }
 
 // The finalize step's inputs; mode and fail-on are the run's own.
@@ -150,11 +156,15 @@ export function parseFinalizeInputs(get, run) {
 // The first clampd whose `ci init` takes `--credentials` without network mode.
 export const CREDENTIALS_SINCE = "0.3.21";
 
-// Does this clampd take `--credentials`? A test binary is the current code.
-export function takesCredentials(version, binary) {
+// The first clampd whose `ci init` takes `--dashboard` and `--id-token`
+// (doc 16 N5).
+export const DASHBOARD_SINCE = "0.3.22";
+
+// Is this clampd `since` or later? A test binary is the current code.
+export function takes(since, version, binary) {
   if (binary) return true;
   const n = (v) => String(v).split(".").map((x) => Number.parseInt(x, 10) || 0);
-  const [a, b] = [n(version), n(CREDENTIALS_SINCE)];
+  const [a, b] = [n(version), n(since)];
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   return true;
 }
@@ -163,12 +173,17 @@ export function takesCredentials(version, binary) {
 // secrets) go on its standard input (`credentials`), never here. With network
 // off the token is only for fetching the trusted commit's `.clampd/` when the
 // checkout kept no credentials (a private repository; clampd-design OI-208).
-export function initArgs(inputs, system, withToken = false) {
+// `withDashboard`: the `dashboard` input goes to `ci init`, which records it
+// for the receipt `ci finalize` sends, and with network on keeps it from the
+// job's user. `withIdToken` (network on): the job has `id-token: write`, so
+// `ci init` must decide its identity tokens or fail; not a secret.
+export function initArgs(inputs, { system = false, withToken = false, withDashboard = false, withIdToken = false } = {}) {
+  const dashboard = withDashboard && inputs.dashboard ? ["--dashboard", inputs.dashboard] : [];
   if (inputs.network !== "on") {
-    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : [])];
+    return ["ci", "init", ...(system ? ["--system"] : []), ...(withToken ? ["--credentials"] : []), ...dashboard];
   }
   return ["ci", "init", "--system", "--network", "--github", "--egress", inputs.egress,
-    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h])];
+    ...inputs.allowHosts.flatMap((h) => ["--allow-host", h]), ...dashboard, ...(withIdToken ? ["--id-token"] : [])];
 }
 
 // The job's secret values from the `secrets` input: `${{ toJSON(secrets) }}`
@@ -184,6 +199,16 @@ export function parseSecrets(text) {
   }
   const values = Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : [v];
   return values.filter((s) => typeof s === "string" && s.length > 0);
+}
+
+// The runner's own tokens in the job's environment (doc 16 N5): the OIDC
+// request token and the runtime token (artifacts, cache). In network mode
+// they go to the proxy with the job's secrets, on standard input, so a
+// request that carries one is refused like any other secret.
+const RUNNER_TOKENS = ["ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN"];
+
+export function runnerTokens(env) {
+  return RUNNER_TOKENS.map((k) => env[k]).filter((v) => typeof v === "string" && v !== "");
 }
 
 export function credentials(token, secrets) {
@@ -211,11 +236,40 @@ export function holdsToken(text, token) {
 // `key=value` outputs after the `<!-- clampd outputs -->` line.
 export function splitFinalize(text) {
   const mark = "<!-- clampd outputs -->";
-  const at = text.indexOf(mark);
+  // The last marker: a summary that quotes it cannot forge outputs.
+  const at = text.lastIndexOf(mark);
   const summary = at < 0 ? text : text.slice(0, at);
   const outputs = at < 0 ? [] : text.slice(at + mark.length).split("\n")
     .map((l) => /^([a-z][a-z-]*)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]]);
   return { summary, outputs };
+}
+
+// `ci finalize`'s environment. Run as the step itself (no sudo), it also
+// gets the OIDC request variables, for the receipt it sends (doc 16 N5);
+// through sudo they are never passed (they would be on the command line),
+// and finalize reads them from this step's own environment as root.
+export function finalizeEnv(env, inputs, system) {
+  const out = childEnv(env, inputs);
+  if (!system) {
+    for (const k of ["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]) {
+      if (env[k]) out[k] = env[k];
+    }
+  }
+  return out;
+}
+
+// Where the job records that its evidence was uploaded: the manifest's
+// sha256. The post step after clampd/action/finalize finds it and uploads
+// nothing again; `ci finalize` keeps the bundle it built first, so a
+// failed upload is tried again with the same manifest (doc 16 N5).
+export function uploadedFile(env) {
+  return `${env.RUNNER_TEMP || "/tmp"}/clampd-evidence.uploaded`;
+}
+
+// Whether the evidence whose manifest has `digest` was uploaded already
+// (`recorded`: the record's text, or null).
+export function wasUploaded(recorded, digest) {
+  return Boolean(digest) && String(recorded || "").trim() === digest;
 }
 
 export function artifactName(given, env) {

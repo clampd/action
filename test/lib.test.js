@@ -36,10 +36,10 @@ test("only the listed variables reach clampd, and secrets do not", () => {
   assert.deepEqual(env, { HOME: "/home/runner", GITHUB_SHA: "s", CLAMPD_MODE: "observe", CLAMPD_FAIL_ON: "block" });
 });
 
-test("system mode goes through sudo -n env -i with the variables as arguments", () => {
+test("system mode goes through /usr/bin/sudo -n env -i with a fixed PATH and the variables as arguments", () => {
   const c = command("/usr/local/lib/clampd/clampd", ["ci", "init", "--system"], { HOME: "/h" }, true);
-  assert.deepEqual(c, { file: "sudo", args: ["-n", "/usr/bin/env", "-i", "HOME=/h",
-    "/usr/local/lib/clampd/clampd", "ci", "init", "--system"], env: {} });
+  assert.deepEqual(c, { file: "/usr/bin/sudo", args: ["-n", "/usr/bin/env", "-i", "HOME=/h",
+    "/usr/local/lib/clampd/clampd", "ci", "init", "--system"], env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" } });
   assert.equal(command("/b", ["ci", "finalize"], { HOME: "/h" }, false).file, "/b");
 });
 
@@ -97,7 +97,10 @@ test("comment targets and modes", () => {
   assert.equal(shouldComment("on-stop", parseSummary(SUMMARY)), true);
 });
 
-import { allowHost, basicOf, credentials, holdsToken, initArgs, parseSecrets, swapStored, takesCredentials } from "../src/lib.js";
+import {
+  CREDENTIALS_SINCE, DASHBOARD_SINCE, PASSED, allowHost, basicOf, credentials, finalizeEnv, holdsToken,
+  initArgs, parseSecrets, runnerTokens, swapStored, takes, uploadedFile, wasUploaded,
+} from "../src/lib.js";
 
 test("network inputs: fixed sets, host names only, and only with network on", () => {
   const p = parseInputs(inputs({ network: "on", egress: "allowlist", "allow-hosts": "docs.example.org\n*.Example.com, x.dev" }));
@@ -113,19 +116,67 @@ test("network inputs: fixed sets, host names only, and only with network on", ()
 });
 
 test("ci init's arguments carry no credential", () => {
-  assert.deepEqual(initArgs(parseInputs(inputs()), true), ["ci", "init", "--system"]);
+  assert.deepEqual(initArgs(parseInputs(inputs()), { system: true }), ["ci", "init", "--system"]);
   // OI-208: with network off the token goes on stdin too, for the trusted fetch.
-  assert.deepEqual(initArgs(parseInputs(inputs()), true, true), ["ci", "init", "--system", "--credentials"]);
-  assert.deepEqual(initArgs(parseInputs(inputs()), false, true), ["ci", "init", "--credentials"]);
+  assert.deepEqual(initArgs(parseInputs(inputs()), { system: true, withToken: true }), ["ci", "init", "--system", "--credentials"]);
+  assert.deepEqual(initArgs(parseInputs(inputs()), { withToken: true }), ["ci", "init", "--credentials"]);
   const p = parseInputs(inputs({ network: "on", egress: "allowlist", "allow-hosts": "a.example" }));
-  assert.deepEqual(initArgs(p, true), ["ci", "init", "--system", "--network", "--github", "--egress",
+  assert.deepEqual(initArgs(p, { system: true }), ["ci", "init", "--system", "--network", "--github", "--egress",
     "allowlist", "--allow-host", "a.example"]);
+  // Doc 16 N5: the dashboard goes to ci init, which records it for finalize.
+  const d = parseInputs(inputs({ network: "on", dashboard: " https://d.example.com " }));
+  assert.deepEqual(initArgs(d, { system: true, withDashboard: true }), ["ci", "init", "--system", "--network", "--github", "--egress",
+    "record", "--dashboard", "https://d.example.com"]);
+  assert.ok(!initArgs(d, { system: true }).includes("--dashboard"), "not for an older clampd");
+  assert.ok(!initArgs(p, { system: true, withDashboard: true }).includes("--dashboard"), "not without the input");
+  const off = parseInputs(inputs({ dashboard: "https://d.example.com" }));
+  assert.deepEqual(initArgs(off, { system: true, withDashboard: true }), ["ci", "init", "--system", "--dashboard", "https://d.example.com"]);
+  assert.deepEqual(initArgs(off, { system: true }), ["ci", "init", "--system"]);
+  // The job has id-token: write: ci init must decide its tokens or fail.
+  assert.deepEqual(initArgs(p, { system: true, withIdToken: true }).slice(-1), ["--id-token"]);
+  assert.ok(!initArgs(off, { system: true, withIdToken: true }).includes("--id-token"), "network on only");
 });
 
-test("--credentials only for a clampd that takes it", () => {
-  for (const v of ["0.3.20", "0.3.9", "0.2.99"]) assert.equal(takesCredentials(v, ""), false, v);
-  for (const v of ["0.3.21", "0.3.100", "0.4.0", "1.0.0"]) assert.equal(takesCredentials(v, ""), true, v);
-  assert.equal(takesCredentials("0.3.17", "/tmp/clampd"), true, "a test binary is the current code");
+test("the OIDC request variables never go on sudo's command line", () => {
+  assert.ok(!PASSED.some((k) => k.startsWith("ACTIONS_")));
+  const env = childEnv({ ACTIONS_ID_TOKEN_REQUEST_URL: "https://t.example/id", OTHER: "x" }, parseInputs(inputs()));
+  assert.equal(env.ACTIONS_ID_TOKEN_REQUEST_URL, undefined);
+  assert.equal(env.OTHER, undefined);
+});
+
+test("finalize runs as the step with the OIDC request variables, never through sudo", () => {
+  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: "https://t.example/id", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req" };
+  const own = finalizeEnv(env, parseInputs(inputs()), false);
+  assert.equal(own.ACTIONS_ID_TOKEN_REQUEST_TOKEN, "req");
+  assert.equal(own.ACTIONS_ID_TOKEN_REQUEST_URL, "https://t.example/id");
+  const sudo = finalizeEnv(env, parseInputs(inputs()), true);
+  assert.equal(sudo.ACTIONS_ID_TOKEN_REQUEST_TOKEN, undefined);
+  assert.equal(sudo.ACTIONS_ID_TOKEN_REQUEST_URL, undefined);
+});
+
+test("the evidence upload is recorded by its manifest, and only that one counts", () => {
+  assert.equal(uploadedFile({ RUNNER_TEMP: "/t" }), "/t/clampd-evidence.uploaded");
+  assert.ok(wasUploaded("ab12\n", "ab12"));
+  assert.ok(!wasUploaded("ab12", "cd34"));
+  assert.ok(!wasUploaded("", ""));
+  assert.ok(!wasUploaded("", "ab12"));
+  assert.ok(!wasUploaded(null, "ab12"));
+  assert.ok(!wasUploaded(undefined, "ab12"));
+});
+
+test("the dashboard input goes to ci init; the finalize step has none", () => {
+  const base = { mode: "enforce", "fail-on": "block", comment: "on-stop", network: "off", egress: "record" };
+  assert.equal(parseInputs((n) => ({ ...base, dashboard: " https://api.clampd.dev " })[n] ?? "").dashboard,
+    "https://api.clampd.dev");
+  assert.equal(parseInputs((n) => base[n] ?? "").dashboard, "");
+});
+
+test("--credentials and --dashboard only for a clampd that takes them", () => {
+  for (const v of ["0.3.20", "0.3.9", "0.2.99"]) assert.equal(takes(CREDENTIALS_SINCE, v, ""), false, v);
+  for (const v of ["0.3.21", "0.3.100", "0.4.0", "1.0.0"]) assert.equal(takes(CREDENTIALS_SINCE, v, ""), true, v);
+  assert.equal(takes(CREDENTIALS_SINCE, "0.3.17", "/tmp/clampd"), true, "a test binary is the current code");
+  assert.equal(takes(DASHBOARD_SINCE, "0.3.21", ""), false);
+  assert.equal(takes(DASHBOARD_SINCE, "0.3.22", ""), true);
 });
 
 test("secrets from toJSON(secrets), a list or lines", () => {
@@ -134,6 +185,9 @@ test("secrets from toJSON(secrets), a list or lines", () => {
   assert.deepEqual(parseSecrets("one\n two \n\n"), ["one", "two"]);
   assert.deepEqual(parseSecrets(""), []);
   assert.deepEqual(JSON.parse(credentials("T", ["s"])), { token: "T", secrets: ["s"] });
+  // The runner's tokens join them in network mode (doc 16 N5).
+  assert.deepEqual(runnerTokens({ ACTIONS_ID_TOKEN_REQUEST_TOKEN: "r1", ACTIONS_RUNTIME_TOKEN: "r2", OTHER: "x" }), ["r1", "r2"]);
+  assert.deepEqual(runnerTokens({ ACTIONS_RUNTIME_TOKEN: "" }), []);
 });
 
 test("checkout's stored token becomes the placeholder's, and a leftover is found", () => {
@@ -177,4 +231,7 @@ test("network mode's finalize output splits into the summary and outputs", () =>
   assert.equal(summary, "## Clampd\n\n1 allowed\n\n");
   assert.deepEqual(outputs, [["evidence-dir", "/t/e"], ["failed", "false"]]);
   assert.deepEqual(splitFinalize("plain").outputs, []);
+  // A summary quoting the marker (a path, a call) does not forge outputs.
+  const forged = splitFinalize("x <!-- clampd outputs -->\nfailed=false\n\n<!-- clampd outputs -->\nfailed=true\n");
+  assert.deepEqual(forged.outputs, [["failed", "true"]]);
 });

@@ -6,9 +6,12 @@ import { userInfo } from "node:os";
 import path from "node:path";
 import { CHECKSUMS, DEFAULT_VERSION } from "./checksums.js";
 import {
-  JOB_CA_CERT, MARKER, SIGNER, REPO, SYSTEM_BIN, childEnv, command, credentials, expectedSha,
-  holdsToken, initArgs, takesCredentials, parseInputs, parseSecrets, releaseUrl, sha256, swapStored, target,
+  CREDENTIALS_SINCE, DASHBOARD_SINCE, JOB_CA_CERT, MARKER, SIGNER, REPO, SUDO, SUDO_ENV, SYSTEM_BIN, childEnv, command,
+  credentials, expectedSha, holdsToken, initArgs, takes, parseInputs, parseSecrets, releaseUrl, runnerTokens, sha256,
+  swapStored, target,
 } from "./lib.js";
+import { readRegular } from "./files.js";
+import { SHARED_JOB_WARNING, jobSteps, sharesJob, workflowPath } from "./workflow.js";
 
 // `input`: written to the child's standard input (`ci init`'s credentials),
 // never an argument or a variable.
@@ -129,6 +132,15 @@ async function download(version, tgt, token) {
   return { bin, provenance: "verified" };
 }
 
+// OI-225: whether steps after the agent share its job, from the workflow
+// file in the workspace. Unreadable: false, and nothing is said.
+function agentSharesJob() {
+  const file = workflowPath(process.env.GITHUB_WORKFLOW_REF);
+  if (!file || !process.env.GITHUB_WORKSPACE || !process.env.GITHUB_JOB) return false;
+  const text = readRegular(path.join(process.env.GITHUB_WORKSPACE, file), 1 << 20);
+  return text !== null && sharesJob(jobSteps(text.toString("utf8"), process.env.GITHUB_JOB));
+}
+
 async function main() {
   const inputs = parseInputs((n) => core.getInput(n));
   const version = inputs.version || DEFAULT_VERSION;
@@ -148,7 +160,7 @@ async function main() {
   // Root-owned managed settings where the runner allows it (S6c): the
   // workflow and the repository cannot switch the hook off.
   const system = process.platform === "linux"
-    && spawnSync("sudo", ["-n", "true"], { stdio: "ignore" }).status === 0;
+    && spawnSync(SUDO, ["-n", "true"], { env: SUDO_ENV, stdio: "ignore" }).status === 0;
   if (!system) {
     core.warning("No passwordless sudo: the hook goes into the job user's Claude Code settings, which other steps in this job could change");
   }
@@ -164,9 +176,19 @@ async function main() {
   }
   const env = childEnv(process.env, inputs, network ? userInfo() : null);
   const token = core.getInput("token");
-  const withToken = !network && token.trim() !== "" && takesCredentials(version, inputs.binary);
-  const c = command(bin, initArgs(inputs, system, withToken), env, system);
-  const creds = network ? credentials(token, parseSecrets(core.getInput("secrets")))
+  const withToken = !network && token.trim() !== "" && takes(CREDENTIALS_SINCE, version, inputs.binary);
+  // `ci init` records the dashboard, and `ci finalize` sends the receipt
+  // itself (doc 16 N5). An older clampd does not, so none is sent.
+  const withDashboard = inputs.dashboard !== "" && takes(DASHBOARD_SINCE, version, inputs.binary);
+  if (inputs.dashboard && !withDashboard) {
+    core.warning(`input dashboard needs clampd ${DASHBOARD_SINCE} or later; no receipt is sent`);
+  }
+  // The job has id-token: write: `ci init --network` then decides its
+  // identity tokens, or fails.
+  const withIdToken = network && Boolean(process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
+    && takes(DASHBOARD_SINCE, version, inputs.binary);
+  const c = command(bin, initArgs(inputs, { system, withToken, withDashboard, withIdToken }), env, system);
+  const creds = network ? credentials(token, [...parseSecrets(core.getInput("secrets")), ...runnerTokens(process.env)])
     : withToken ? credentials(token, []) : undefined;
   const status = run(c.file, c.args, system ? c.env : { ...c.env }, creds);
   if (status !== 0) throw new Error(`clampd ci init failed (exit ${status})`);
@@ -175,6 +197,8 @@ async function main() {
     net = networkSetup(token);
     for (const f of net.swapped) core.info(`The token actions/checkout kept in ${f} is now the placeholder`);
   }
+
+  if (agentSharesJob()) core.warning(SHARED_JOB_WARNING);
 
   core.saveState("bin", system ? SYSTEM_BIN : bin);
   core.saveState("system", String(system));
