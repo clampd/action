@@ -26,6 +26,9 @@ inputs:
   artifact-name:
     description: "Name of the evidence artifact. Empty: clampd-evidence-<job>-<attempt>. The Clampd dashboard reads only artifacts whose name starts with clampd-evidence; any other name is uploaded with a warning and not read."
     default: ""
+  dashboard:
+    description: "Optional. A Clampd dashboard URL (https://api.clampd.dev, or your own server) to send a receipt to after the evidence upload: the run, the job key and the manifest's digest, vouched for by the job's OIDC token. Needs `permissions: id-token: write`. Empty: nothing is sent."
+    default: ""
   binary:
     description: "Testing only: path to a clampd binary to use instead of a verified release. The job summary says that the binary was not verified."
     default: ""

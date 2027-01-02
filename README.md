@@ -69,6 +69,7 @@ Pin actions to a full commit SHA in real workflows (`uses: clampd/action@<sha> #
 | `comment` | `on-stop` | comment Clampd's decisions on the issue or pull request the run is for: when a call was stopped (`on-stop`), `always`, or `never`. Needs `issues: write` or `pull-requests: write`; without them the action only warns |
 | `comment-on` | | an issue or pull request number, for events that are not about one, such as `workflow_dispatch` |
 | `artifact-name` | `clampd-evidence-<job>-<attempt>` | name of the evidence artifact; the Clampd dashboard reads only names that start with `clampd-evidence`, so any other name is uploaded with a warning and not read |
+| `dashboard` | | a Clampd dashboard URL to send a receipt to after the evidence upload (see [Dashboard receipts](#dashboard-receipts-optional)); empty: nothing is sent |
 | `binary` | | testing only: a clampd binary to use instead of a verified release |
 | `token` | `github.token` | used to check the release's build attestation, to post the comment, and to fetch the default branch's `.clampd/` when the checkout kept no credentials (a private repository with `persist-credentials: false`); with `network: on`, the real token the proxy holds |
 | `network` | `off` | `on`: also decide every connection and name lookup of the job (see [Network mode](#network-mode)) |
@@ -145,6 +146,27 @@ After the agent's step, the action's post step:
 4. fails the job according to `fail-on`.
 
 Check a bundle offline with `clampd audit verify`.
+
+### Dashboard receipts (optional)
+
+With the `dashboard` input, after the evidence is uploaded the action sends the dashboard a receipt, vouched for by the job's OIDC token (audience: the dashboard URL's origin and path, host in lower case, without a default port or trailing slash):
+
+- the run (`OWNER/REPO#<run id>.<attempt>`) and the job's key (`review`);
+- the sha256 of the bundle's `manifest.json`, by which the dashboard matches the receipt to the uploaded artifact.
+
+Nothing else: no records, calls, summaries or secrets. The job needs `permissions: id-token: write`; without it, or when the dashboard cannot be reached or refuses the receipt, the action warns once and the job goes on. **Without the input nothing leaves the runner**, even in a job that has `id-token: write`.
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+...
+      - uses: clampd/action@v0
+        with:
+          dashboard: https://api.clampd.dev
+```
+
+The URL must be `https://` with no credentials, query or fragment. With `network: on` and `clampd/action/finalize`, give `dashboard` to the finalize step, which uploads the evidence; a `dashboard` on `clampd/action` itself is then not used, and the post step warns once.
 
 ### Signing the evidence
 

@@ -70,6 +70,9 @@ export function parseInputs(get) {
     version,
     trustRef,
     artifact,
+    // Checked where the receipt is sent (src/receipt.js): a bad URL is a
+    // warning there, never a failed job.
+    dashboard: (get("dashboard") || "").trim(),
     binary: (get("binary") || "").trim(),
   };
 }

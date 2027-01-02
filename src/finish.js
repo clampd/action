@@ -1,4 +1,5 @@
-// `clampd ci finalize`, then upload the evidence (doc 11 §9): the post step,
+// `clampd ci finalize`, then upload the evidence (doc 11 §9) and, with the
+// `dashboard` input, send the receipt (src/receipt.js): the post step,
 // or `clampd/action/finalize` as a step of its own (doc 16 §12). Runs even
 // when the job failed. Signing is a separate job (README), so the evidence
 // is signed where the agent never ran.
@@ -7,6 +8,7 @@ import { DefaultArtifactClient } from "@actions/artifact";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { sendReceipt } from "./receipt.js";
 import {
   MARKER, SYSTEM_BIN, artifactName, artifactNameWarning, childEnv, command, commentBody, commentTarget, parseSummary,
   sha256, shouldComment, splitFinalize,
@@ -56,6 +58,9 @@ export async function finish(bin, system, inputs) {
     try {
       const up = await client.uploadArtifact(name, files, dir, { retentionDays: 90 });
       core.info(`Evidence uploaded as artifact ${name} (${up.id})`);
+      await sendReceipt(inputs.dashboard, digest, process.env, {
+        getIDToken: core.getIDToken, setSecret: core.setSecret, fetch, info: core.info, warning: core.warning,
+      });
       await core.summary
         .addRaw(`\nEvidence: artifact \`${name}\`, manifest sha256 \`${digest}\`. ` +
           "Check the record with `clampd audit verify`.\n")
