@@ -11,7 +11,9 @@ import {
   swapStored, target,
 } from "./lib.js";
 import { readRegular } from "./files.js";
-import { SHARED_JOB_WARNING, jobSteps, sharesJob, workflowPath } from "./workflow.js";
+import {
+  FINALIZE_HINT, SHARED_JOB_WARNING, jobSteps, sharesJob, strayFinalizeSteps, workflowPath,
+} from "./workflow.js";
 
 // `input`: written to the child's standard input (`ci init`'s credentials),
 // never an argument or a variable.
@@ -132,17 +134,23 @@ async function download(version, tgt, token) {
   return { bin, provenance: "verified" };
 }
 
-// OI-225: whether steps after the agent share its job, from the workflow
-// file in the workspace. Unreadable: false, and nothing is said.
-function agentSharesJob() {
+// This job's steps, from the workflow file in the workspace; null when it
+// cannot be read, and then nothing is said about them (OI-225).
+function thisJobsSteps() {
   const file = workflowPath(process.env.GITHUB_WORKFLOW_REF);
-  if (!file || !process.env.GITHUB_WORKSPACE || !process.env.GITHUB_JOB) return false;
+  if (!file || !process.env.GITHUB_WORKSPACE || !process.env.GITHUB_JOB) return null;
   const text = readRegular(path.join(process.env.GITHUB_WORKSPACE, file), 1 << 20);
-  return text !== null && sharesJob(jobSteps(text.toString("utf8"), process.env.GITHUB_JOB));
+  return text === null ? null : jobSteps(text.toString("utf8"), process.env.GITHUB_JOB);
 }
 
 async function main() {
   const inputs = parseInputs((n) => core.getInput(n));
+  const steps = thisJobsSteps();
+  // Network mode: a `ci finalize` clampd would refuse, which would end the
+  // step that ran it and suspend the job (doc 16 N5).
+  if (inputs.network === "on") {
+    for (const s of strayFinalizeSteps(steps)) core.warning(`${s}: this step's \`ci finalize\` will be refused: ${FINALIZE_HINT}`);
+  }
   const version = inputs.version || DEFAULT_VERSION;
   const tgt = target(process.platform, process.arch);
   let bin;
@@ -198,7 +206,7 @@ async function main() {
     for (const f of net.swapped) core.info(`The token actions/checkout kept in ${f} is now the placeholder`);
   }
 
-  if (agentSharesJob()) core.warning(SHARED_JOB_WARNING);
+  if (sharesJob(steps)) core.warning(SHARED_JOB_WARNING);
 
   core.saveState("bin", system ? SYSTEM_BIN : bin);
   core.saveState("system", String(system));

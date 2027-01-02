@@ -32239,8 +32239,9 @@ function uncomment(l) {
 }
 const scalar = (v) => v.trim().replace(/^(["'])(.*)\1$/, "$2");
 
-// The steps of job `job` in workflow text: each `{ uses, run }` (the first
-// line of `run`); null when the job or its steps cannot be found.
+// The steps of job `job` in workflow text: each `{ name, uses, run }` (`run`
+// the whole script, a block's indentation removed); null when the job or its
+// steps cannot be found.
 function jobSteps(text, job) {
   const lines = String(text).split(/\r?\n/).map((l) => (l.length > MAX_LINE ? "" : uncomment(l)));
   const next = (from, pred) => {
@@ -32275,7 +32276,7 @@ function jobSteps(text, job) {
     }
     if (at < item || (at === item && !dash)) break;
     if (at === item && dash) {
-      steps.push({ uses: "", run: "" });
+      steps.push({ name: "", uses: "", run: "" });
       keys = dash[0].length;
       block = null;
       const rest = l.slice(dash[0].length);
@@ -32290,7 +32291,8 @@ function jobSteps(text, job) {
     if (keys < 0) keys = col;
     if (block) {
       if (col > block.at) {
-        if (!step.run) step.run = l.trim();
+        if (block.lines === 0) block.from = at;
+        step.run += `${block.lines++ ? "\n" : ""}${l.slice(Math.min(block.from, at))}`;
         continue;
       }
       block = null;
@@ -32299,8 +32301,9 @@ function jobSteps(text, job) {
     const kv = /^([A-Za-z_-]+)\s*:\s*(.*)$/.exec(text);
     if (!kv) continue;
     if (kv[1] === "uses") step.uses = scalar(kv[2]);
+    if (kv[1] === "name") step.name = scalar(kv[2]);
     if (kv[1] === "run") {
-      if (/^[|>][-+0-9]*$/.test(kv[2].trim())) block = { at: col };
+      if (/^[|>][-+0-9]*$/.test(kv[2].trim())) block = { at: col, from: 0, lines: 0 };
       else step.run = scalar(kv[2]);
     }
   }
@@ -32308,7 +32311,7 @@ function jobSteps(text, job) {
 }
 
 const action = (uses) => uses.split("@")[0].toLowerCase();
-const isAgent = (s) => AGENT_ACTIONS.includes(action(s.uses)) || AGENT_CLI.test(s.run);
+const isAgent = (s) => AGENT_ACTIONS.includes(action(s.uses)) || AGENT_CLI.test(s.run.split("\n")[0]);
 const isFinalize = (s) => action(s.uses) === "clampd/action/finalize";
 
 // Whether a step other than clampd/action/finalize comes after the agent's:
@@ -32321,6 +32324,41 @@ function sharesJob(steps) {
   let agent = after.findIndex(isAgent);
   if (agent < 0) agent = after.findIndex((s) => !isFinalize(s));
   return agent >= 0 && after.slice(agent + 1).some((s) => !isFinalize(s));
+}
+
+// How a step calls `ci finalize` so that it is the workflow's own step (doc
+// 16 N5); the same words as clampd's refusal.
+const FINALIZE_HINT = "call `ci finalize` from the step's own run: script (/usr/bin/sudo -n " +
+  "/usr/local/lib/clampd/clampd ci finalize) or through clampd/action/finalize, never from a script, make " +
+  "target or wrapper such as timeout or env";
+
+const FINALIZE = /\bci\s+finalize\b/;
+// A direct call: the simple command itself, at the script's top level, then
+// only redirections, or `;`, `&&`, `||` and what follows.
+const DIRECT = /^\/usr\/bin\/sudo -n \S+ ci finalize(?:\s+\d?>>?&?\s*\S+)*\s*(?:(?:;|&&|\|\|).*)?$/;
+
+// Whether a step's `run:` calls `ci finalize` in a way clampd refuses: not
+// as the script's own top-level command (in a function, a subshell, `$( )`,
+// a pipeline, `bash -c`, after `timeout`, `env` or `make`, or with bare
+// `sudo`).
+function strayFinalize(run) {
+  // Continued lines are one command.
+  const lines = String(run || "").replace(/\\\n\s*/g, " ").split("\n");
+  let nested = 0;
+  for (const raw of lines) {
+    const l = raw.trim();
+    const opens = /^(?:function\s+\w+|\w+\s*\(\s*\))\s*\{?\s*$/.test(l) || /^\(/.test(l) && !/\)\s*$/.test(l);
+    if (FINALIZE.test(l) && (nested > 0 || opens || !DIRECT.test(l))) return true;
+    if (opens) nested++;
+    else if (nested > 0 && /^[})]/.test(l)) nested--;
+  }
+  return false;
+}
+
+// The steps that would call `ci finalize` where clampd refuses it: the
+// step's name, or its number (from 1).
+function strayFinalizeSteps(steps) {
+  return (steps || []).flatMap((s, i) => (strayFinalize(s.run) ? [s.name || `step ${i + 1}`] : []));
 }
 
 ;// CONCATENATED MODULE: ./src/main.js
@@ -32454,17 +32492,23 @@ async function download(version, tgt, token) {
   return { bin, provenance: "verified" };
 }
 
-// OI-225: whether steps after the agent share its job, from the workflow
-// file in the workspace. Unreadable: false, and nothing is said.
-function agentSharesJob() {
+// This job's steps, from the workflow file in the workspace; null when it
+// cannot be read, and then nothing is said about them (OI-225).
+function thisJobsSteps() {
   const file = workflowPath(process.env.GITHUB_WORKFLOW_REF);
-  if (!file || !process.env.GITHUB_WORKSPACE || !process.env.GITHUB_JOB) return false;
+  if (!file || !process.env.GITHUB_WORKSPACE || !process.env.GITHUB_JOB) return null;
   const text = readRegular(external_node_path_namespaceObject.join(process.env.GITHUB_WORKSPACE, file), 1 << 20);
-  return text !== null && sharesJob(jobSteps(text.toString("utf8"), process.env.GITHUB_JOB));
+  return text === null ? null : jobSteps(text.toString("utf8"), process.env.GITHUB_JOB);
 }
 
 async function main() {
   const inputs = parseInputs((n) => getInput(n));
+  const steps = thisJobsSteps();
+  // Network mode: a `ci finalize` clampd would refuse, which would end the
+  // step that ran it and suspend the job (doc 16 N5).
+  if (inputs.network === "on") {
+    for (const s of strayFinalizeSteps(steps)) warning(`${s}: this step's \`ci finalize\` will be refused: ${FINALIZE_HINT}`);
+  }
   const version = inputs.version || DEFAULT_VERSION;
   const tgt = target(process.platform, process.arch);
   let bin;
@@ -32520,7 +32564,7 @@ async function main() {
     for (const f of net.swapped) info(`The token actions/checkout kept in ${f} is now the placeholder`);
   }
 
-  if (agentSharesJob()) warning(SHARED_JOB_WARNING);
+  if (sharesJob(steps)) warning(SHARED_JOB_WARNING);
 
   saveState("bin", system ? SYSTEM_BIN : bin);
   saveState("system", String(system));
